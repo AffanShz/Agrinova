@@ -109,10 +109,25 @@ class ChatbotBloc extends Bloc<ChatbotEvent, ChatbotState> {
     // scan. Diletakkan setelah pemeriksaan pesan kosong karena pesan kosong
     // tidak menghasilkan jawaban, jadi tidak boleh memotong kuota.
     var quotaCharged = false;
+    var imageQuotaCharged = false;
     if (!_cacheService.isPremiumActive()) {
-      final remaining =
-          _cacheService.getSubscriptionDetails()['remainingFreeChats'] as int? ??
-              0;
+      final subDetails = _cacheService.getSubscriptionDetails();
+      final remaining = subDetails['remainingFreeChats'] as int? ?? 0;
+      final remainingImages = subDetails['remainingFreeImages'] as int? ?? 0;
+      
+      if (hasImage && remainingImages <= 0) {
+        emit(ChatbotQuotaExceeded(
+          sessionId:
+              state is ChatbotLoaded ? (state as ChatbotLoaded).sessionId : null,
+          messages: state is ChatbotLoaded
+              ? List<ChatMessage>.from((state as ChatbotLoaded).messages)
+              : <ChatMessage>[],
+          sessions: sessions,
+          reason: 'image',
+        ));
+        return;
+      }
+      
       if (remaining <= 0) {
         emit(ChatbotQuotaExceeded(
           sessionId:
@@ -121,11 +136,16 @@ class ChatbotBloc extends Bloc<ChatbotEvent, ChatbotState> {
               ? List<ChatMessage>.from((state as ChatbotLoaded).messages)
               : <ChatMessage>[],
           sessions: sessions,
+          reason: 'chat',
         ));
         return;
       }
       await _cacheService.incrementFreeChatCount();
       quotaCharged = true;
+      if (hasImage) {
+        await _cacheService.incrementFreeImageCount();
+        imageQuotaCharged = true;
+      }
     }
 
     final sessionId = state is ChatbotLoaded && (state as ChatbotLoaded).sessionId.isNotEmpty
@@ -239,6 +259,9 @@ class ChatbotBloc extends Bloc<ChatbotEvent, ChatbotState> {
       // Kalau gagal sebelum satu token pun sampai, kembalikan kuotanya.
       if (quotaCharged && accumulatedText.isEmpty) {
         await _cacheService.refundFreeChatCount();
+      }
+      if (imageQuotaCharged && accumulatedText.isEmpty) {
+        await _cacheService.refundFreeImageCount();
       }
 
       if (isClosed) return;

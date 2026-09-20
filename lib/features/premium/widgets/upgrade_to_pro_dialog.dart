@@ -8,7 +8,7 @@ import 'package:agrinova/features/premium/screens/purchase_premium_screen.dart';
 /// Dipakai dari beberapa tempat: pengecekan awal di [ChatInputBar] dan
 /// penolakan dari [ChatbotBloc] ketika pesan dikirim lewat jalur lain
 /// (tombol saran, hasil scan, riwayat), jadi bentuknya disatukan di sini.
-Future<void> showUpgradeToProDialog(BuildContext context) {
+Future<void> showUpgradeToProDialog(BuildContext context, {String? reason}) {
   final resetDate =
       CacheService().getSubscriptionDetails()['freeChatResetDate'] as DateTime?;
 
@@ -18,6 +18,14 @@ Future<void> showUpgradeToProDialog(BuildContext context) {
   final resetLabel = hoursLeft == null
       ? 'besok'
       : (hoursLeft < 1 ? 'sebentar lagi' : 'besok pukul 00.00');
+
+  final isImageReason = reason == 'image';
+  final title = isImageReason
+      ? 'Batas Kirim Gambar Tercapai'
+      : 'Batas Chat Gratis Tercapai';
+  final description = isImageReason
+      ? 'Akun gratis dibatasi 3 kali kirim gambar per hari. Kuotamu terisi ulang $resetLabel. Upgrade ke AgriNova PRO untuk kirim gambar dan konsultasi AI tanpa batas!'
+      : 'Akun gratis dibatasi 5 jawaban Asisten Tani per hari. Kuotamu terisi ulang $resetLabel. Upgrade ke AgriNova PRO untuk konsultasi AI sepuasnya tanpa batas kuota!';
 
   return showDialog(
     context: context,
@@ -43,9 +51,9 @@ Future<void> showUpgradeToProDialog(BuildContext context) {
               ),
             ),
             const SizedBox(height: 16),
-            const Text(
-              'Batas Chat Gratis Tercapai',
-              style: TextStyle(
+            Text(
+              title,
+              style: const TextStyle(
                 fontSize: 17,
                 fontWeight: FontWeight.bold,
                 color: Colors.black87,
@@ -54,10 +62,7 @@ Future<void> showUpgradeToProDialog(BuildContext context) {
             ),
             const SizedBox(height: 8),
             Text(
-              'Akun gratis dibatasi 3 jawaban Asisten Tani per hari.'
-              'Kuotamu terisi ulang '
-              '$resetLabel. Upgrade ke AgriNova PRO untuk konsultasi AI '
-              'sepuasnya tanpa batas kuota!',
+              description,
               style:
                   TextStyle(fontSize: 13, color: Colors.grey[700], height: 1.4),
               textAlign: TextAlign.center,

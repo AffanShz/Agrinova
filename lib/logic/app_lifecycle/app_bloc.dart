@@ -73,6 +73,8 @@ class AppBloc extends Bloc<AppEvent, AppState> {
         ));
         debugPrint(
             'AppBloc: App ready. Connected: $isConnected, Offline mode: $offlineModeEnabled');
+        // Sinkronkan subscription dari server di latar belakang saat startup
+        unawaited(_cacheService.syncSubscriptionFromServer());
       } else {
         emit(AppLogin());
         debugPrint('AppBloc: No authenticated user, showing login screen.');
@@ -133,6 +135,7 @@ class AppBloc extends Bloc<AppEvent, AppState> {
       offlineModeEnabled: offlineModeEnabled,
     ));
     debugPrint('AppBloc: User logged in, app ready.');
+    unawaited(_cacheService.syncSubscriptionFromServer());
   }
 
   /// Handle user logout
@@ -160,6 +163,9 @@ class AppBloc extends Bloc<AppEvent, AppState> {
       if (refreshed.session == null) {
         debugPrint('AppBloc: Session revoked, showing login screen.');
         emit(AppLogin());
+      } else {
+        // Sync subscription dari database saat app aktif kembali
+        unawaited(_cacheService.syncSubscriptionFromServer());
       }
     } on AuthException catch (e) {
       // Refresh token ditolak server -> sesi dicabut / kedaluwarsa permanen

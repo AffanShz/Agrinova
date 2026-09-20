@@ -2,7 +2,8 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// Salinan murni dari logika kuota chat di CacheService, diuji terpisah supaya
 /// tidak perlu menyalakan Hive/secure storage.
-const int freeChatLimit = 3;
+const int freeChatLimit = 5;
+const int freeImageLimit = 3;
 
 /// Penanda periode harian, 'YYYY-MM-DD'.
 String currentQuotaPeriod(DateTime now) {
@@ -50,12 +51,12 @@ void main() {
     test('hitungan berjalan selama masih di hari yang sama', () {
       final now = DateTime(2026, 9, 3, 14);
       expect(effectiveCount('2026-09-03', 2, now), 2);
-      expect(remaining('2026-09-03', 2, now), 1);
+      expect(remaining('2026-09-03', 2, now), 3);
     });
 
-    test('kuota habis setelah tiga jawaban', () {
+    test('kuota habis setelah batas jawaban', () {
       final now = DateTime(2026, 9, 3);
-      expect(remaining('2026-09-03', 3, now), 0);
+      expect(remaining('2026-09-03', 5, now), 0);
     });
 
     test('hitungan tidak pernah negatif walau tersimpan berlebih', () {

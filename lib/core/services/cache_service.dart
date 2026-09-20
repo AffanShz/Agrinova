@@ -286,56 +286,16 @@ class CacheService {
     }
   }
 
-  /// Restore subscription dari Supabase user metadata ke Hive saat login.
+  /// Sinkronkan subscription dari server saat login.
   /// Dipanggil setelah user berhasil login agar status PRO yang tersimpan
-  /// di server (Supabase) disinkronkan kembali ke Hive lokal.
+  /// di database disinkronkan kembali ke Hive lokal.
   Future<void> restoreSubscriptionOnLogin() async {
     try {
       final user = Supabase.instance.client.auth.currentUser;
       if (user == null) return;
 
-      // Cek apakah Hive sudah punya data untuk user ini
-      final activeKey = _getUserSubKey('isPremiumActive');
-      final expiryKey = _getUserSubKey('premiumExpiryDate');
-      final planKey = _getUserSubKey('premiumPlanName');
-
-      final hiveHasData = _settingsBox.containsKey(activeKey);
-
-      // Ambil data dari Supabase user metadata
-      final meta = user.userMetadata ?? {};
-      final serverIsPremium = meta['is_premium'] as bool? ?? false;
-      final serverPlan = meta['premium_plan'] as String?;
-      final serverExpiry = meta['premium_expiry'] as String?;
-
-      final serverExpiryDate =
-          serverExpiry != null ? DateTime.tryParse(serverExpiry) : null;
-
-      if (serverIsPremium &&
-          serverExpiryDate != null &&
-          serverExpiryDate.isAfter(DateTime.now())) {
-        // Server adalah sumber kebenaran saat subscription masih aktif.
-        // Ini juga memperbaiki state Hive false/stale setelah login ulang.
-        await _settingsBox.put(activeKey, true);
-        await _settingsBox.put(expiryKey, serverExpiryDate.toIso8601String());
-        if (serverPlan != null) await _settingsBox.put(planKey, serverPlan);
-        _scheduleExpiryTimer(serverExpiryDate);
-      } else if (!hiveHasData && serverIsPremium && serverExpiry != null) {
-        // Hive kosong dan langganan server sudah kedaluwarsa.
-        await _settingsBox.put(activeKey, false);
-      } else if (hiveHasData) {
-        // Hive sudah ada data — jadwalkan timer ulang kalau masih aktif
-        final expiryStr = _settingsBox.get(expiryKey) as String?;
-        if (expiryStr != null) {
-          final expiryDate = DateTime.tryParse(expiryStr);
-          if (expiryDate != null && expiryDate.isAfter(DateTime.now())) {
-            _scheduleExpiryTimer(expiryDate);
-          } else {
-            await _settingsBox.put(activeKey, false);
-          }
-        }
-      }
-
-      _subscriptionUpdateController.add(getSubscriptionDetails());
+      // Panggil fungsi sinkronisasi langsung dari database table (bukan metadata)
+      await syncSubscriptionFromServer();
     } catch (e) {
       debugPrint('[CacheService] restoreSubscriptionOnLogin error: $e');
     }
@@ -475,7 +435,10 @@ class CacheService {
   }
 
   /// Batas jawaban chatbot untuk akun gratis dalam satu hari.
-  static const int freeChatLimit = 3;
+  static const int freeChatLimit = 5;
+
+  /// Batas kirim gambar untuk akun gratis dalam satu hari.
+  static const int freeImageLimit = 3;
 
   /// Penanda periode kuota chat gratis, dalam format 'YYYY-MM-DD'.
   ///
@@ -503,6 +466,15 @@ class CacheService {
     return _settingsBox.get(countKey, defaultValue: 0) as int;
   }
 
+  int _effectiveFreeImageCount() {
+    final countKey = _getUserSubKey('freeImageCount');
+    final periodKey = _getUserSubKey('freeImagePeriod');
+    final storedPeriod = _settingsBox.get(periodKey) as String?;
+
+    if (storedPeriod != _currentQuotaPeriod()) return 0;
+    return _settingsBox.get(countKey, defaultValue: 0) as int;
+  }
+
   /// Tengah malam berikutnya, saat kuota gratis terisi ulang.
   ///
   /// DateTime menormalkan tanggal yang melewati akhir bulan, jadi menambah
@@ -522,6 +494,7 @@ class CacheService {
         _settingsBox.get(planKey, defaultValue: 'Gratis') as String;
     final expiryStr = _settingsBox.get(expiryKey) as String?;
     final chatCount = _effectiveFreeChatCount();
+    final imageCount = _effectiveFreeImageCount();
 
     return {
       'isActive': active,
@@ -530,6 +503,9 @@ class CacheService {
       'freeChatLimit': freeChatLimit,
       'freeChatUsed': chatCount,
       'remainingFreeChats': (freeChatLimit - chatCount).clamp(0, freeChatLimit),
+      'freeImageLimit': freeImageLimit,
+      'freeImageUsed': imageCount,
+      'remainingFreeImages': (freeImageLimit - imageCount).clamp(0, freeImageLimit),
       'freeChatResetDate': _nextQuotaReset(),
     };
   }
@@ -556,6 +532,10 @@ class CacheService {
           'global_premiumExpiryDate', expiryDate.toIso8601String());
       _scheduleExpiryTimer(expiryDate);
     } else if (!isActive) {
+      await _settingsBox.put(activeKey, false);
+      await _settingsBox.put('global_isPremiumActive', false);
+      await _settingsBox.delete(planKey);
+      await _settingsBox.delete('global_premiumPlanName');
       await _settingsBox.delete(expiryKey);
       await _settingsBox.delete('global_premiumExpiryDate');
       _subscriptionExpiryTimer?.cancel();
@@ -570,15 +550,46 @@ class CacheService {
       final user = Supabase.instance.client.auth.currentUser;
       if (user == null) return;
 
-      // Panggil RPC server-side yang juga otomatis mengecek & membatalkan
-      // jika waktu sudah lewat masa 30 hari
-      final response = await Supabase.instance.client
-          .rpc('get_or_sync_user_subscription');
+      Map<dynamic, dynamic>? subData;
 
-      if (response != null && response is Map) {
-        final isActive = response['is_active'] as bool? ?? false;
-        final planName = response['plan_name'] as String?;
-        final expiresAtStr = response['expires_at'] as String?;
+      try {
+        final response = await Supabase.instance.client
+            .rpc('get_or_sync_user_subscription');
+        if (response != null && response is Map) {
+          subData = response;
+        }
+      } catch (rpcError) {
+        debugPrint('[CacheService] RPC error, fallback to table query: $rpcError');
+        // Fallback: Query tabel public.subscriptions langsung
+        final rows = await Supabase.instance.client
+            .from('subscriptions')
+            .select()
+            .eq('user_id', user.id)
+            .eq('status', 'active')
+            .gt('expires_at', DateTime.now().toIso8601String())
+            .order('expires_at', ascending: false)
+            .limit(1);
+
+        if (rows.isNotEmpty) {
+          final row = rows.first;
+          subData = {
+            'is_active': true,
+            'plan_name': row['plan_name'],
+            'expires_at': row['expires_at'],
+          };
+        } else {
+          subData = {
+            'is_active': false,
+            'plan_name': 'Gratis',
+            'expires_at': null,
+          };
+        }
+      }
+
+      if (subData != null) {
+        final isActive = subData['is_active'] as bool? ?? false;
+        final planName = subData['plan_name'] as String?;
+        final expiresAtStr = subData['expires_at'] as String?;
         final expiresAt = expiresAtStr != null ? DateTime.tryParse(expiresAtStr) : null;
 
         if (isActive && expiresAt != null && expiresAt.isAfter(DateTime.now())) {
@@ -588,9 +599,14 @@ class CacheService {
             expiryDate: expiresAt,
           );
         } else {
+          // Server tidak menemukan subscription aktif — paksa reset lokal ke Gratis
           await setSubscription(isActive: false);
         }
+      } else {
+        await setSubscription(isActive: false);
       }
+
+      await _settingsBox.put(_getUserSubKey('lastSubSync'), DateTime.now().toIso8601String());
     } catch (e) {
       debugPrint('[CacheService] syncSubscriptionFromServer error: $e');
     }
@@ -608,7 +624,7 @@ class CacheService {
       final user = Supabase.instance.client.auth.currentUser;
       if (user != null) {
         await Supabase.instance.client
-            .rpc('increment_daily_chat_quota', params: {'p_daily_limit': 3});
+            .rpc('increment_daily_chat_quota', params: {'p_daily_limit': 5});
       }
     } catch (e) {
       debugPrint('[CacheService] sync increment_daily_chat_quota error: $e');
@@ -641,6 +657,57 @@ class CacheService {
   Future<void> resetFreeChatCount() async {
     final countKey = _getUserSubKey('freeChatCount');
     final periodKey = _getUserSubKey('freeChatPeriod');
+
+    await _settingsBox.put(countKey, 0);
+    await _settingsBox.put(periodKey, _currentQuotaPeriod());
+
+    _subscriptionUpdateController.add(getSubscriptionDetails());
+  }
+
+  Future<int> incrementFreeImageCount() async {
+    final countKey = _getUserSubKey('freeImageCount');
+    final periodKey = _getUserSubKey('freeImagePeriod');
+
+    final next = _effectiveFreeImageCount() + 1;
+    await _settingsBox.put(countKey, next);
+    await _settingsBox.put(periodKey, _currentQuotaPeriod());
+
+    try {
+      final user = Supabase.instance.client.auth.currentUser;
+      if (user != null) {
+        await Supabase.instance.client
+            .rpc('increment_daily_image_quota', params: {'p_daily_limit': 3});
+      }
+    } catch (e) {
+      debugPrint('[CacheService] sync increment_daily_image_quota error: $e');
+    }
+
+    _subscriptionUpdateController.add(getSubscriptionDetails());
+    return next;
+  }
+
+  Future<void> refundFreeImageCount() async {
+    final countKey = _getUserSubKey('freeImageCount');
+    final current = _effectiveFreeImageCount();
+    if (current <= 0) return;
+
+    await _settingsBox.put(countKey, current - 1);
+
+    try {
+      final user = Supabase.instance.client.auth.currentUser;
+      if (user != null) {
+        await Supabase.instance.client.rpc('refund_daily_image_quota');
+      }
+    } catch (e) {
+      debugPrint('[CacheService] sync refund_daily_image_quota error: $e');
+    }
+
+    _subscriptionUpdateController.add(getSubscriptionDetails());
+  }
+
+  Future<void> resetFreeImageCount() async {
+    final countKey = _getUserSubKey('freeImageCount');
+    final periodKey = _getUserSubKey('freeImagePeriod');
 
     await _settingsBox.put(countKey, 0);
     await _settingsBox.put(periodKey, _currentQuotaPeriod());

@@ -123,6 +123,17 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
     final planTitle = selectedPlan['title'] as String;
     final int amount = selectedPlan['amount'] as int? ?? 29000;
 
+    final currentPlanTitle = _subscriptionDetails['planName'] as String? ?? '';
+    final isActive = _subscriptionDetails['isActive'] == true;
+    if (isActive && planTitle.toLowerCase() == currentPlanTitle.toLowerCase()) {
+      AppToast.show(
+        context,
+        message: 'Anda sudah berlangganan paket ini. Paket tidak dapat ditumpuk.',
+        type: ToastType.warning,
+      );
+      return;
+    }
+
     setState(() => _isProcessing = true);
 
     try {
@@ -607,10 +618,10 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
                       // Section Header: Pilihan Paket
                       _buildSectionTitle(
                         _subscriptionDetails['isActive'] == true
-                            ? 'Perpanjang atau Ubah Paket'
+                            ? 'Ubah Paket Berlangganan'
                             : 'Pilih Paket Berlangganan',
                         subtitle: _subscriptionDetails['isActive'] == true
-                            ? 'Pilih paket untuk memperpanjang durasi akses'
+                            ? 'Paket yang sama tidak dapat ditumpuk'
                             : 'Upgrade untuk konsultasi AI tanpa batas kuota',
                       ),
                       const SizedBox(height: 12),
@@ -1233,6 +1244,11 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
   }
 
   Widget _buildBottomCheckoutBar(Map<String, dynamic> selectedPlan) {
+    final isActive = _subscriptionDetails['isActive'] == true;
+    final currentPlanTitle = _subscriptionDetails['planName'] as String? ?? '';
+    final selectedPlanTitle = selectedPlan['title'] as String;
+    final isCurrentPlan = isActive && selectedPlanTitle.toLowerCase() == currentPlanTitle.toLowerCase();
+
     return Container(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
       decoration: BoxDecoration(
@@ -1305,7 +1321,7 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      onPressed: _isProcessing ? null : _processPayment,
+                      onPressed: (_isProcessing || isCurrentPlan) ? null : _processPayment,
                       child: _isProcessing
                           ? const SizedBox(
                               width: 22,
@@ -1316,23 +1332,25 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
                                     AlwaysStoppedAnimation<Color>(Colors.white),
                               ),
                             )
-                          : const Row(
+                          : Row(
                               mainAxisAlignment: MainAxisAlignment.center,
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 Flexible(
                                   child: Text(
-                                    'Lanjut Pembayaran',
+                                    isCurrentPlan ? 'Paket Sedang Aktif' : 'Lanjut Pembayaran',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
+                                    style: const TextStyle(
                                       fontSize: 14,
                                       fontWeight: FontWeight.bold,
                                     ),
                                   ),
                                 ),
-                                SizedBox(width: 6),
-                                Icon(Icons.arrow_forward_rounded, size: 16),
+                                if (!isCurrentPlan) ...[
+                                  const SizedBox(width: 6),
+                                  const Icon(Icons.arrow_forward_rounded, size: 16),
+                                ],
                               ],
                             ),
                     ),

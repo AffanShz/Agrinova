@@ -4,6 +4,7 @@ import 'package:agrinova/core/constants/colors.dart';
 import 'package:agrinova/data/models/chat_message.dart';
 import 'package:agrinova/data/repositories/calendar_repository.dart';
 
+import 'package:agrinova/core/services/cache_service.dart';
 import 'package:agrinova/data/repositories/chatbot_repository.dart';
 import 'package:agrinova/data/repositories/history_repository.dart';
 import 'package:agrinova/features/chatbot/bloc/chatbot_bloc.dart';
@@ -180,6 +181,107 @@ class _ChatbotViewState extends State<_ChatbotView> {
     );
   }
 
+  Widget _buildFloatingQuotaCapsule() {
+    return StreamBuilder<Map<String, dynamic>>(
+      stream: CacheService().subscriptionUpdateStream,
+      initialData: CacheService().getSubscriptionDetails(),
+      builder: (context, snapshot) {
+        final sub = snapshot.data;
+        if (sub == null || (sub['isActive'] as bool? ?? false)) {
+          return const SizedBox.shrink();
+        }
+        final remainingChats = sub['remainingFreeChats'] as int? ?? 0;
+        final remainingImages = sub['remainingFreeImages'] as int? ?? 0;
+        final chatLimit = sub['freeChatLimit'] as int? ?? 5;
+        final imageLimit = sub['freeImageLimit'] as int? ?? 3;
+
+        return Align(
+          alignment: Alignment.topCenter,
+          child: Padding(
+            padding: const EdgeInsets.only(top: 16),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(30),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.05),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+                border: Border.all(color: Colors.grey.shade200),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildQuotaIndicator(
+                    icon: Icons.chat_bubble_outline_rounded,
+                    remaining: remainingChats,
+                    limit: chatLimit,
+                    color: AppColors.primaryGreen,
+                  ),
+                  Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 12),
+                    height: 16,
+                    width: 1,
+                    color: Colors.grey.shade300,
+                  ),
+                  _buildQuotaIndicator(
+                    icon: Icons.image_outlined,
+                    remaining: remainingImages,
+                    limit: imageLimit,
+                    color: Colors.blue.shade600,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildQuotaIndicator({
+    required IconData icon,
+    required int remaining,
+    required int limit,
+    required Color color,
+  }) {
+    final progress = limit > 0 ? remaining / limit : 0.0;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Stack(
+          alignment: Alignment.center,
+          children: [
+            SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(
+                value: progress,
+                strokeWidth: 2.5,
+                backgroundColor: color.withValues(alpha: 0.15),
+                color: remaining > 0 ? color : Colors.red,
+              ),
+            ),
+            Icon(icon, size: 11, color: remaining > 0 ? color : Colors.red),
+          ],
+        ),
+        const SizedBox(width: 8),
+        Text(
+          '$remaining/$limit',
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.bold,
+            color: remaining > 0 ? Colors.black87 : Colors.red,
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -223,48 +325,52 @@ class _ChatbotViewState extends State<_ChatbotView> {
       body: Column(
         children: [
           Expanded(
-            child: BlocConsumer<ChatbotBloc, ChatbotState>(
-              listener: (context, state) {
-                _scrollToBottom();
-                if (state is ChatbotError) {
-                  final errorMsg = _friendlyError(state.error);
-                  AppToast.show(
-                    context,
-                    message: errorMsg,
-                    type: ToastType.error,
-                  );
-                }
-                if (state is ChatbotQuotaExceeded) {
-                  showUpgradeToProDialog(context);
-                }
-              },
-              builder: (context, state) {
-                if (state is ChatbotInitial) {
-                  return _buildWelcomeScreen();
-                }
-
-                final messages = state is ChatbotLoaded
-                    ? state.messages
-                    : state is ChatbotError
-                        ? state.messages
-                        : state is ChatbotQuotaExceeded
-                            ? state.messages
-                            : const <ChatMessage>[];
-
-
-                if (messages.isEmpty) {
-                  return _buildWelcomeScreen();
-                }
-
-                return ListView.builder(
-                  controller: _scrollController,
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                  itemCount: messages.length,
-                  itemBuilder: (context, index) {
-                    return ChatBubble(message: messages[index]);
+            child: Stack(
+              children: [
+                BlocConsumer<ChatbotBloc, ChatbotState>(
+                  listener: (context, state) {
+                    _scrollToBottom();
+                    if (state is ChatbotError) {
+                      final errorMsg = _friendlyError(state.error);
+                      AppToast.show(
+                        context,
+                        message: errorMsg,
+                        type: ToastType.error,
+                      );
+                    }
+                    if (state is ChatbotQuotaExceeded) {
+                      showUpgradeToProDialog(context, reason: state.reason);
+                    }
                   },
-                );
-              },
+                  builder: (context, state) {
+                    if (state is ChatbotInitial) {
+                      return _buildWelcomeScreen();
+                    }
+
+                    final messages = state is ChatbotLoaded
+                        ? state.messages
+                        : state is ChatbotError
+                            ? state.messages
+                            : state is ChatbotQuotaExceeded
+                                ? state.messages
+                                : const <ChatMessage>[];
+
+                    if (messages.isEmpty) {
+                      return _buildWelcomeScreen();
+                    }
+
+                    return ListView.builder(
+                      controller: _scrollController,
+                      padding: const EdgeInsets.only(top: 60, bottom: 12),
+                      itemCount: messages.length,
+                      itemBuilder: (context, index) {
+                        return ChatBubble(message: messages[index]);
+                      },
+                    );
+                  },
+                ),
+                _buildFloatingQuotaCapsule(),
+              ],
             ),
           ),
           BlocBuilder<ChatbotBloc, ChatbotState>(

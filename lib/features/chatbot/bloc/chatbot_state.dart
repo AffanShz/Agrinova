@@ -65,14 +65,16 @@ class ChatbotError extends ChatbotState {
 class ChatbotQuotaExceeded extends ChatbotState {
   final String? sessionId;
   final List<ChatMessage> messages;
+  final String? reason;
 
   const ChatbotQuotaExceeded({
     this.sessionId,
     required this.messages,
+    this.reason,
     super.sessions,
   });
 
   @override
-  List<Object?> get props => [sessionId, messages, sessions];
+  List<Object?> get props => [sessionId, messages, sessions, reason];
 }
 

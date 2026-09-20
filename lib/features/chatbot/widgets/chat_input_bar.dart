@@ -56,8 +56,13 @@ class _ChatInputBarState extends State<ChatInputBar> {
     if (!_cacheService.isPremiumActive()) {
       final sub = _cacheService.getSubscriptionDetails();
       final remaining = sub['remainingFreeChats'] as int? ?? 0;
+      final remainingImages = sub['remainingFreeImages'] as int? ?? 0;
+      if (imageToSend != null && remainingImages <= 0) {
+        showUpgradeToProDialog(context, reason: 'image');
+        return;
+      }
       if (remaining <= 0) {
-        showUpgradeToProDialog(context);
+        showUpgradeToProDialog(context, reason: 'chat');
         return;
       }
     }
@@ -136,9 +141,9 @@ class _ChatInputBarState extends State<ChatInputBar> {
     final bool isPro = _cacheService.isPremiumActive();
     if (!isPro) {
       final sub = _cacheService.getSubscriptionDetails();
-      final remaining = sub['remainingFreeChats'] as int? ?? 0;
-      if (remaining <= 0) {
-        showUpgradeToProDialog(context);
+      final remainingImages = sub['remainingFreeImages'] as int? ?? 0;
+      if (remainingImages <= 0) {
+        showUpgradeToProDialog(context, reason: 'image');
         return;
       }
     }
@@ -152,8 +157,8 @@ class _ChatInputBarState extends State<ChatInputBar> {
       builder: (ctx) {
         final sub = _cacheService.getSubscriptionDetails();
         final isPro = _cacheService.isPremiumActive();
-        final remaining =
-            isPro ? null : (sub['remainingFreeChats'] as int? ?? 0);
+        final remainingImages =
+            isPro ? null : (sub['remainingFreeImages'] as int? ?? 0);
 
         return SafeArea(
           child: Padding(
@@ -177,22 +182,22 @@ class _ChatInputBarState extends State<ChatInputBar> {
                           ),
                         ),
                       ),
-                      if (!isPro && remaining != null)
+                      if (!isPro && remainingImages != null)
                         Container(
                           padding: const EdgeInsets.symmetric(
                               horizontal: 8, vertical: 3),
                           decoration: BoxDecoration(
-                            color: remaining > 0
+                            color: remainingImages > 0
                                 ? const Color(0xFFE8F5E9)
                                 : const Color(0xFFFFEBEE),
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
-                            'Sisa $remaining/3 chat',
+                            'Sisa $remainingImages/3 gambar',
                             style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.bold,
-                              color: remaining > 0
+                              color: remainingImages > 0
                                   ? AppColors.primaryGreen
                                   : Colors.red[700],
                             ),
