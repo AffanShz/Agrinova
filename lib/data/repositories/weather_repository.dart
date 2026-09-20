@@ -97,12 +97,21 @@ class WeatherRepository {
     // Cek offline mode
     final offlineMode = _cacheService.getOfflineMode();
 
-    // Resolve coordinates: provided -> cache -> fallback (Jakarta)
-    double resolvedLat = lat ?? _cacheService.getCachedCoordinates()?['latitude'] ?? -6.2088;
-    double resolvedLon = lon ?? _cacheService.getCachedCoordinates()?['longitude'] ?? 106.8456;
-
     // Load dari cache dulu
     final cachedWeather = _cacheService.getCachedCurrentWeather();
+
+    // Resolve coordinates: provided -> cache
+    final cachedCoords = _cacheService.getCachedCoordinates();
+    if (lat == null && cachedCoords == null) {
+      // Tidak ada koordinat GPS maupun cache: hindari koordinat hardcoded palsu
+      if (cachedWeather != null) return cachedWeather;
+      debugPrint('WeatherRepository: No GPS or cached coordinates available, using fallback');
+      return _buildDummyCurrentWeather();
+    }
+
+    double resolvedLat = lat ?? cachedCoords!['latitude']!;
+    double resolvedLon = lon ?? cachedCoords!['longitude']!;
+
     if (cachedWeather != null) {
       debugPrint('WeatherRepository: Loaded weather from cache');
 
@@ -139,12 +148,20 @@ class WeatherRepository {
     // Cek offline mode
     final offlineMode = _cacheService.getOfflineMode();
 
-    // Resolve coordinates
-    double resolvedLat = lat ?? _cacheService.getCachedCoordinates()?['latitude'] ?? -6.2088;
-    double resolvedLon = lon ?? _cacheService.getCachedCoordinates()?['longitude'] ?? 106.8456;
-
     // Load dari cache dulu
     final cachedForecast = _cacheService.getCachedForecast();
+
+    // Resolve coordinates: provided -> cache
+    final cachedCoords = _cacheService.getCachedCoordinates();
+    if (lat == null && cachedCoords == null) {
+      if (cachedForecast != null) return cachedForecast;
+      debugPrint('WeatherRepository: No GPS or cached coordinates available, using fallback forecast');
+      return _buildDummyForecast();
+    }
+
+    double resolvedLat = lat ?? cachedCoords!['latitude']!;
+    double resolvedLon = lon ?? cachedCoords!['longitude']!;
+
     if (cachedForecast != null) {
       debugPrint('WeatherRepository: Loaded forecast from cache');
 
