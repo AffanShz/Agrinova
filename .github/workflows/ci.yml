@@ -1,49 +1,41 @@
-name: Flutter CI
+name: AgriNova CI
 
 on:
   push:
-    branches:
-      - main
+    branches: [ main, master ]
   pull_request:
-    branches:
-      - main
+    branches: [ main, master ]
 
 jobs:
-  build:
-    name: Build & Test
+  analyze_and_test:
+    name: Flutter Analyze & Test
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Set up Java
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: 'zulu'
           java-version: '17'
 
-      - name: Set up Flutter
+      - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: '3.x'
           channel: 'stable'
+          cache: true
 
-      - name: Install dependencies
+      - name: Get Dependencies
         run: flutter pub get
 
-      - name: Analyze code
+      - name: Analyze Code
         run: flutter analyze
 
-      - name: Run tests
-        run: flutter test
+      - name: Run Unit Tests
+        run: flutter test --coverage
 
-      - name: Build APK
+      - name: Build Debug APK
         run: flutter build apk --debug
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          name: debug-apk
-          path: build/app/outputs/flutter-apk/app-debug.apk
