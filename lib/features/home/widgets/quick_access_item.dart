@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:agrinova/widgets/scale_on_press.dart';
 
 class QuickAccessItem extends StatelessWidget {
   final IconData icon;
@@ -20,8 +21,9 @@ class QuickAccessItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return ScaleOnPress(
       onTap: onTap,
+      scaleTo: 0.96,
       child: Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
