@@ -15,6 +15,8 @@ import 'package:agrinova/features/home/widgets/home_skeleton.dart';
 import 'package:agrinova/features/chatbot/screens/chatbot_screen.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:agrinova/widgets/app_toast.dart';
+import 'package:agrinova/widgets/scale_on_press.dart';
+import 'package:agrinova/utils/app_page_route.dart';
 
 class HomeScreen extends StatefulWidget {
   final Function(int)? onTabChange;
@@ -43,8 +45,8 @@ class _HomeScreenState extends State<HomeScreen> {
   void _openChatbot(BuildContext context, HomeLoaded state) {
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => ChatbotScreen(
+      AppPageRoute(
+        page: ChatbotScreen(
           currentWeather: state.currentWeather,
         ),
       ),
@@ -179,15 +181,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 isOnline: state.isOnline,
               ),
               const SizedBox(height: 20),
-              GestureDetector(
+              ScaleOnPress(
                 onTap: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(
-                      builder: (context) => const WeatherDetailScreen(),
-                    ),
+                    AppPageRoute(page: const WeatherDetailScreen()),
                   );
                 },
+                scaleTo: 0.98,
                 child: HomeWeatherCard(
                   currentWeather: state.currentWeather,
                   shortLocation: state.shortLocation,
@@ -210,9 +211,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 onActionTap: () {
                   Navigator.push(
                     context,
-                    MaterialPageRoute(
-                      builder: (context) => const WeatherDetailScreen(),
-                    ),
+                    AppPageRoute(page: const WeatherDetailScreen()),
                   );
                 },
               ),
