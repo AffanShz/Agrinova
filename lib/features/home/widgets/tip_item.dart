@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:agrinova/features/tips/screens/tips_detail_screen.dart';
+import 'package:agrinova/widgets/scale_on_press.dart';
+import 'package:agrinova/utils/app_page_route.dart';
 
 class TipItem extends StatelessWidget {
   final String image;
@@ -18,15 +20,14 @@ class TipItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return ScaleOnPress(
       onTap: () {
         Navigator.push(
           context,
-          MaterialPageRoute(
-            builder: (context) => TipsDetailScreen(tipData: tipData),
-          ),
+          AppPageRoute(page: TipsDetailScreen(tipData: tipData)),
         );
       },
+      scaleTo: 0.96,
       child: Container(
         width: 160,
         margin: const EdgeInsets.only(right: 16),
