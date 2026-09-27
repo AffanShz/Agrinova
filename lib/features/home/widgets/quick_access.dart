@@ -5,6 +5,7 @@ import 'package:agrinova/features/home/widgets/quick_access_metrics.dart';
 import 'package:agrinova/features/weather/screens/weather_detail_screen.dart';
 import 'package:agrinova/features/pests/screens/pest_screen.dart';
 import 'package:agrinova/features/drugs/screens/drug_screen.dart';
+import 'package:agrinova/utils/app_page_route.dart';
 
 /// Satu entri di grid akses cepat.
 class _QuickAccessEntry {
@@ -94,7 +95,7 @@ class QuickAccess extends StatelessWidget {
                   onTap: () {
                     Navigator.push(
                       context,
-                      MaterialPageRoute(builder: entry.destination),
+                      AppPageRoute(page: entry.destination(context)),
                     );
                   },
                 ),
