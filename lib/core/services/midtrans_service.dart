@@ -1,6 +1,6 @@
-import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 enum PaymentStatus {
   success,
@@ -88,7 +88,7 @@ class MidtransService {
 
       throw Exception(serverError);
     } catch (e) {
-      debugPrint('[MidtransService] Error memanggil Edge Function: $e');
+      AppLogger().debug('Agrinova', '[MidtransService] Error memanggil Edge Function: $e');
       rethrow;
     }
   }
@@ -101,7 +101,7 @@ class MidtransService {
         return await launchUrl(uri, mode: LaunchMode.externalApplication);
       }
     } catch (e) {
-      debugPrint('[MidtransService] Gagal membuka URL pembayaran: $e');
+      AppLogger().debug('Agrinova', '[MidtransService] Gagal membuka URL pembayaran: $e');
     }
     return false;
   }

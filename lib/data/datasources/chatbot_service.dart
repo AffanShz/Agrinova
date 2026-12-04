@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:agrinova/data/models/chat_message.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 class ChatbotService {
   final String apiKey;
@@ -95,7 +95,7 @@ class ChatbotService {
           }
         });
       } catch (e) {
-        debugPrint('ChatbotService: Failed to read image bytes: $e');
+        AppLogger().debug('Agrinova', 'ChatbotService: Failed to read image bytes: $e');
       }
     }
 
@@ -130,7 +130,7 @@ class ChatbotService {
         if (response.statusCode != 200) {
           final body = await response.stream.bytesToString();
           lastError = 'Gemini API error (${response.statusCode} - $model): $body';
-          debugPrint('ChatbotService: Model $model returned status ${response.statusCode}. Trying next fallback model...');
+          AppLogger().debug('Agrinova', 'ChatbotService: Model $model returned status ${response.statusCode}. Trying next fallback model...');
           client.close();
           await Future.delayed(const Duration(milliseconds: 800));
           continue;
@@ -157,7 +157,7 @@ class ChatbotService {
               }
             }
           } catch (e) {
-            debugPrint('ChatbotService: SSE parse error: $e, data: $data');
+            AppLogger().debug('Agrinova', 'ChatbotService: SSE parse error: $e, data: $data');
           }
         }
 
@@ -174,7 +174,7 @@ class ChatbotService {
         }
       } catch (e) {
         lastError = e;
-        debugPrint('ChatbotService: Request failed on model $model: $e');
+        AppLogger().debug('Agrinova', 'ChatbotService: Request failed on model $model: $e');
         client.close();
         await Future.delayed(const Duration(milliseconds: 800));
       }

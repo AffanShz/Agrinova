@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -8,6 +9,7 @@ import 'package:agrinova/data/models/notification_settings.dart';
 
 import 'package:agrinova/data/models/chat_session.dart';
 import 'package:agrinova/core/services/app_logger.dart';
+import 'package:agrinova/core/services/secure_storage_config.dart';
 
 /// Service for caching API data locally using Hive
 /// Supports offline-first approach: load cache first, then fetch API
@@ -40,6 +42,20 @@ class CacheService {
   static const String _settingsBoxName = 'settingsCache';
   static const String _notificationHistoryBoxName = 'notificationHistory';
   static const String _chatSessionsBoxName = 'chatSessionsCache';
+  static const List<String> _allBoxNames = [
+    _weatherBoxName,
+    _tipsBoxName,
+    _pestsBoxName,
+    _drugsBoxName,
+    _locationBoxName,
+    _settingsBoxName,
+    _plantingScheduleBoxName,
+    _notificationHistoryBoxName,
+    _chatSessionsBoxName,
+  ];
+
+  /// TTL cache lokasi GPS (24 jam) untuk minimasi privasi (MASVS-PRIVACY-1 / MASWE-0112).
+  static const Duration locationCacheTtl = Duration(hours: 24);
 
   /// Initialize Hive and open all boxes with encryption
   /// Call this in main() before runApp()
@@ -48,41 +64,78 @@ class CacheService {
 
     final encryptionKey = await _getEncryptionKey();
 
-    await Hive.openBox(_weatherBoxName,
-        encryptionCipher: HiveAesCipher(encryptionKey));
-    await Hive.openBox(_tipsBoxName,
-        encryptionCipher: HiveAesCipher(encryptionKey));
-    await Hive.openBox(_pestsBoxName,
-        encryptionCipher: HiveAesCipher(encryptionKey));
-    await Hive.openBox(_drugsBoxName,
-        encryptionCipher: HiveAesCipher(encryptionKey));
-    await Hive.openBox(_locationBoxName,
-        encryptionCipher: HiveAesCipher(encryptionKey));
-    await Hive.openBox(_settingsBoxName,
-        encryptionCipher: HiveAesCipher(encryptionKey));
-    await Hive.openBox(_plantingScheduleBoxName,
-        encryptionCipher: HiveAesCipher(encryptionKey));
-    await Hive.openBox(_notificationHistoryBoxName,
-        encryptionCipher: HiveAesCipher(encryptionKey));
-    await Hive.openBox(_chatSessionsBoxName,
-        encryptionCipher: HiveAesCipher(encryptionKey));
+    try {
+      await _openAllBoxes(encryptionKey);
+    } catch (e) {
+      AppLogger().warning('CacheService', 'Hive box open failed, resetting encrypted cache: $e');
+      await _purgeBoxesFromDisk();
+      final freshKey = await resolveOrRecoverEncryptionKey(
+        createHardenedSecureStorage(),
+        forceRegenerate: true,
+      );
+      await _openAllBoxes(freshKey);
+    }
   }
 
-  static Future<List<int>> _getEncryptionKey() async {
-    const secureStorage = FlutterSecureStorage();
-    const keyName = 'hive_encryption_key';
-    final keyString = await secureStorage.read(key: keyName);
-
-    if (keyString == null) {
-      final key = Hive.generateSecureKey();
-      await secureStorage.write(
-        key: keyName,
-        value: base64UrlEncode(key),
+  static Future<void> _openAllBoxes(List<int> encryptionKey) async {
+    for (final name in _allBoxNames) {
+      await Hive.openBox(
+        name,
+        encryptionCipher: HiveAesCipher(encryptionKey),
       );
-      return key;
-    } else {
-      return base64Url.decode(keyString);
     }
+  }
+
+  static Future<void> _purgeBoxesFromDisk() async {
+    for (final name in _allBoxNames) {
+      try {
+        await Hive.deleteBoxFromDisk(name);
+      } catch (_) {}
+    }
+  }
+
+  static Future<List<int>> _getEncryptionKey() {
+    return resolveOrRecoverEncryptionKey(
+      createHardenedSecureStorage(),
+      onCorrupted: _purgeBoxesFromDisk,
+    );
+  }
+
+  @visibleForTesting
+  static Future<List<int>> resolveOrRecoverEncryptionKey(
+    FlutterSecureStorage secureStorage, {
+    Future<void> Function()? onCorrupted,
+    bool forceRegenerate = false,
+  }) async {
+    const keyName = 'hive_encryption_key';
+    if (!forceRegenerate) {
+      try {
+        final keyString = await secureStorage.read(key: keyName);
+        if (keyString != null && keyString.isNotEmpty) {
+          final decoded = base64Url.decode(keyString);
+          if (decoded.length == 32) {
+            return decoded;
+          }
+        }
+      } on PlatformException catch (e) {
+        AppLogger().warning('CacheService', 'SecureStorage read failed, regenerating key: $e');
+      } on FormatException catch (e) {
+        AppLogger().warning('CacheService', 'Invalid Hive key format, regenerating key: $e');
+      }
+      if (onCorrupted != null) {
+        await onCorrupted();
+      }
+      try {
+        await secureStorage.delete(key: keyName);
+      } catch (_) {}
+    }
+
+    final key = Hive.generateSecureKey();
+    await secureStorage.write(
+      key: keyName,
+      value: base64UrlEncode(key),
+    );
+    return key;
   }
 
   static const String _plantingScheduleBoxName = 'plantingSchedule';
@@ -185,18 +238,39 @@ class CacheService {
     await _locationBox.put('lastUpdated', DateTime.now().toIso8601String());
   }
 
+  bool _isLocationCacheExpired() {
+    final ts = _locationBox.get('lastUpdated') as String?;
+    if (ts == null) return false;
+    final parsed = DateTime.tryParse(ts);
+    if (parsed == null) return true;
+    return DateTime.now().difference(parsed) > locationCacheTtl;
+  }
+
+  void _purgeExpiredLocationIfNeeded() {
+    if (_isLocationCacheExpired()) {
+      _locationBox.delete('detailedLocation');
+      _locationBox.delete('shortLocation');
+      _locationBox.delete('latitude');
+      _locationBox.delete('longitude');
+      _locationBox.delete('lastUpdated');
+    }
+  }
+
   /// Get cached detailed location
   String? getCachedDetailedLocation() {
+    _purgeExpiredLocationIfNeeded();
     return _locationBox.get('detailedLocation');
   }
   
   /// Get cached short location
   String? getCachedShortLocation() {
+    _purgeExpiredLocationIfNeeded();
     return _locationBox.get('shortLocation');
   }
 
   /// Get cached coordinates
   Map<String, double>? getCachedCoordinates() {
+    _purgeExpiredLocationIfNeeded();
     final lat = _locationBox.get('latitude');
     final lon = _locationBox.get('longitude');
     if (lat != null && lon != null) {
@@ -254,8 +328,11 @@ class CacheService {
 
   // ==================== UTILITY ====================
 
-  /// Clear all cached data EXCEPT subscription/premium data (preserved per-user)
+  /// Clear all cached data on logout (OWASP MASVS-AUTH-1 / MASWE-0037).
+  /// Subscription status is re-synced from Supabase upon next login.
   Future<void> clearAllCache() async {
+    _subscriptionExpiryTimer?.cancel();
+    _subscriptionExpiryTimer = null;
     await _weatherBox.clear();
     await _tipsBox.clear();
     await _pestsBox.clear();
@@ -264,26 +341,8 @@ class CacheService {
     await Hive.box(_plantingScheduleBoxName).clear();
     await _notificationHistoryBox.clear();
     await _chatSessionsBox.clear();
-    // Hapus semua settings KECUALI subscription keys (sub_*) yang terikat per user
-    await _clearSettingsExceptSubscription();
-  }
-
-  /// Hapus settings box tapi pertahankan semua kunci sub_{userId}_* dan global_premium*
-  Future<void> _clearSettingsExceptSubscription() async {
-    final keysToKeep = _settingsBox.keys
-        .where((k) =>
-            k.toString().startsWith('sub_') ||
-            k.toString().startsWith('global_premium') ||
-            k.toString() == 'global_isPremiumActive')
-        .toList();
-    final preserved = <dynamic, dynamic>{};
-    for (final k in keysToKeep) {
-      preserved[k] = _settingsBox.get(k);
-    }
     await _settingsBox.clear();
-    for (final entry in preserved.entries) {
-      await _settingsBox.put(entry.key, entry.value);
-    }
+    AppLogger().clearLogs();
   }
 
   /// Sinkronkan subscription dari server saat login.
@@ -297,7 +356,7 @@ class CacheService {
       // Panggil fungsi sinkronisasi langsung dari database table (bukan metadata)
       await syncSubscriptionFromServer();
     } catch (e) {
-      debugPrint('[CacheService] restoreSubscriptionOnLogin error: $e');
+      AppLogger().warning('CacheService', 'restoreSubscriptionOnLogin error', e);
     }
   }
 
@@ -352,18 +411,15 @@ class CacheService {
   /// Get user profile
   Map<String, String?> getUserProfile() {
     try {
-      AppLogger().debug('Agrinova', "CacheService: Getting user profile...");
       final name = _settingsBox.get('userName', defaultValue: 'Pak Tani');
       final image = _settingsBox.get('userImage');
 
-      final result = {
+      return {
         'name': name?.toString() ?? 'Pak Tani',
         'imagePath': image?.toString()
       };
-      AppLogger().debug('Agrinova', "CacheService: Profile found: $result");
-      return result;
     } catch (e) {
-      AppLogger().debug('Agrinova', 'CacheService: Error getting user profile: $e');
+      AppLogger().warning('CacheService', 'Error getting user profile', e);
       return {'name': 'Pak Tani', 'imagePath': null};
     }
   }
@@ -554,12 +610,13 @@ class CacheService {
 
       try {
         final response = await Supabase.instance.client
-            .rpc('get_or_sync_user_subscription');
+            .rpc('get_or_sync_user_subscription')
+            .timeout(const Duration(seconds: 15));
         if (response != null && response is Map) {
           subData = response;
         }
       } catch (rpcError) {
-        debugPrint('[CacheService] RPC error, fallback to table query: $rpcError');
+        AppLogger().warning('CacheService', 'RPC error, fallback to table query', rpcError);
         // Fallback: Query tabel public.subscriptions langsung
         final rows = await Supabase.instance.client
             .from('subscriptions')
@@ -568,7 +625,8 @@ class CacheService {
             .eq('status', 'active')
             .gt('expires_at', DateTime.now().toIso8601String())
             .order('expires_at', ascending: false)
-            .limit(1);
+            .limit(1)
+            .timeout(const Duration(seconds: 15));
 
         if (rows.isNotEmpty) {
           final row = rows.first;
@@ -608,7 +666,7 @@ class CacheService {
 
       await _settingsBox.put(_getUserSubKey('lastSubSync'), DateTime.now().toIso8601String());
     } catch (e) {
-      debugPrint('[CacheService] syncSubscriptionFromServer error: $e');
+      AppLogger().warning('CacheService', 'syncSubscriptionFromServer error', e);
     }
   }
 
@@ -623,11 +681,15 @@ class CacheService {
     try {
       final user = Supabase.instance.client.auth.currentUser;
       if (user != null) {
-        await Supabase.instance.client
-            .rpc('increment_daily_chat_quota', params: {'p_daily_limit': 5});
+        final res = await Supabase.instance.client
+            .rpc('increment_daily_chat_quota', params: {'p_daily_limit': 5})
+            .timeout(const Duration(seconds: 15));
+        if (res is Map && res['allowed'] == false) {
+          await _settingsBox.put(countKey, freeChatLimit);
+        }
       }
     } catch (e) {
-      debugPrint('[CacheService] sync increment_daily_chat_quota error: $e');
+      AppLogger().warning('CacheService', 'sync increment_daily_chat_quota error', e);
     }
 
     _subscriptionUpdateController.add(getSubscriptionDetails());
@@ -644,10 +706,12 @@ class CacheService {
     try {
       final user = Supabase.instance.client.auth.currentUser;
       if (user != null) {
-        await Supabase.instance.client.rpc('refund_daily_chat_quota');
+        await Supabase.instance.client
+            .rpc('refund_daily_chat_quota')
+            .timeout(const Duration(seconds: 15));
       }
     } catch (e) {
-      debugPrint('[CacheService] sync refund_daily_chat_quota error: $e');
+      AppLogger().warning('CacheService', 'sync refund_daily_chat_quota error', e);
     }
 
     _subscriptionUpdateController.add(getSubscriptionDetails());
@@ -675,11 +739,15 @@ class CacheService {
     try {
       final user = Supabase.instance.client.auth.currentUser;
       if (user != null) {
-        await Supabase.instance.client
-            .rpc('increment_daily_image_quota', params: {'p_daily_limit': 3});
+        final res = await Supabase.instance.client
+            .rpc('increment_daily_image_quota', params: {'p_daily_limit': 3})
+            .timeout(const Duration(seconds: 15));
+        if (res is Map && res['allowed'] == false) {
+          await _settingsBox.put(countKey, freeImageLimit);
+        }
       }
     } catch (e) {
-      debugPrint('[CacheService] sync increment_daily_image_quota error: $e');
+      AppLogger().warning('CacheService', 'sync increment_daily_image_quota error', e);
     }
 
     _subscriptionUpdateController.add(getSubscriptionDetails());
@@ -696,10 +764,12 @@ class CacheService {
     try {
       final user = Supabase.instance.client.auth.currentUser;
       if (user != null) {
-        await Supabase.instance.client.rpc('refund_daily_image_quota');
+        await Supabase.instance.client
+            .rpc('refund_daily_image_quota')
+            .timeout(const Duration(seconds: 15));
       }
     } catch (e) {
-      debugPrint('[CacheService] sync refund_daily_image_quota error: $e');
+      AppLogger().warning('CacheService', 'sync refund_daily_image_quota error', e);
     }
 
     _subscriptionUpdateController.add(getSubscriptionDetails());
@@ -846,7 +916,7 @@ class CacheService {
         try {
           sessions.add(ChatSession.fromJson(Map<String, dynamic>.from(item)));
         } catch (e) {
-          debugPrint('CacheService: Error parsing chat session: $e');
+          AppLogger().warning('CacheService', 'Error parsing chat session', e);
         }
       }
     }
@@ -862,7 +932,7 @@ class CacheService {
       try {
         return ChatSession.fromJson(Map<String, dynamic>.from(data));
       } catch (e) {
-        debugPrint('CacheService: Error parsing chat session $id: $e');
+        AppLogger().warning('CacheService', 'Error parsing chat session $id', e);
       }
     }
     return null;

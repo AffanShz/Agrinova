@@ -1,11 +1,11 @@
 import 'package:equatable/equatable.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:geolocator/geolocator.dart';
 
 import 'package:agrinova/data/repositories/weather_repository.dart';
 import 'package:agrinova/core/services/cache_service.dart';
 import 'package:agrinova/utils/weather_utils.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 part 'home_event.dart';
 part 'home_state.dart';
@@ -105,7 +105,7 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
         );
       }
     } catch (e) {
-      debugPrint("Error loading cache: $e");
+      AppLogger().debug('Agrinova', "Error loading cache: $e");
     }
     return null;
   }
@@ -133,7 +133,7 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
           .timeout(const Duration(seconds: 5), onTimeout: () => false);
 
       if (!serviceEnabled) {
-        debugPrint("Location service disabled or timed out");
+        AppLogger().debug('Agrinova', "Location service disabled or timed out");
         await _fetchData(emit, fallbackState);
         return;
       }
@@ -149,14 +149,14 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
             onTimeout: () => LocationPermission.denied);
 
         if (permission == LocationPermission.denied) {
-          debugPrint("Location permission denied");
+          AppLogger().debug('Agrinova', "Location permission denied");
           await _fetchData(emit, fallbackState);
           return;
         }
       }
 
       if (permission == LocationPermission.deniedForever) {
-        debugPrint("Location permission denied forever");
+        AppLogger().debug('Agrinova', "Location permission denied forever");
         await _fetchData(emit, fallbackState);
         return;
       }
@@ -174,7 +174,7 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
         lon: position.longitude,
       );
     } catch (e) {
-      debugPrint("Location error or timeout: $e");
+      AppLogger().debug('Agrinova', "Location error or timeout: $e");
       // Check offline mode again before fallback fetch
       if (!_cacheService.getOfflineMode()) {
         await _fetchData(emit, fallbackState);
@@ -236,7 +236,7 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
         isRealTimeGps: lat != null && lon != null,
       ));
     } catch (e) {
-      debugPrint("Fetch data error: $e");
+      AppLogger().debug('Agrinova', "Fetch data error: $e");
       // Jika error tapi sudah ada fallback state, gunakan itu
       if (fallbackState != null) {
         emit(fallbackState.copyWith(isOnline: false));

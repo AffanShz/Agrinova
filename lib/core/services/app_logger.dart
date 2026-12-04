@@ -7,8 +7,8 @@ class AppLogEntry {
   final LogLevel level;
   final String tag;
   final String message;
-  final Object? error;
-  final StackTrace? stackTrace;
+  final String? error;
+  final String? stackTrace;
 
   AppLogEntry({
     required this.timestamp,
@@ -24,13 +24,14 @@ class AppLogEntry {
         'level': level.name.toUpperCase(),
         'tag': tag,
         'message': message,
-        'error': error?.toString(),
-        'stackTrace': stackTrace?.toString(),
+        'error': error,
+        'stackTrace': stackTrace,
       };
 }
 
 /// Layanan pencatatan log terpusat dengan sanitasi PII (Personally Identifiable Information).
-/// Mencegah data sensitif seperti password, API key, token JWT, dan email bocor ke log.
+/// Mencegah data sensitif seperti password, API key, token JWT, koordinat GPS,
+/// dan email bocor ke log (OWASP MASVS-STORAGE-2 / MASVS-PRIVACY-1).
 class AppLogger {
   static final AppLogger _instance = AppLogger._internal();
   factory AppLogger() => _instance;
@@ -46,12 +47,27 @@ class AppLogger {
   );
 
   static final _tokenRegex = RegExp(
-    r'(Bearer\s+[A-Za-z0-9-_=]+\.[A-Za-z0-9-_=]+\.?[A-Za-z0-9-_.+/=]*)|(sbp_[a-zA-Z0-9]{32,})|(sk-[a-zA-Z0-9]{20,})|(Mid-server-[a-zA-Z0-9-_]{20,})',
+    r'(Bearer\s+[A-Za-z0-9\-_=]+\.[A-Za-z0-9\-_=]+\.?[A-Za-z0-9\-_.+/=]*)'
+    r'|(eyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+)'
+    r'|(AIza[0-9A-Za-z\-_]{20,})'
+    r'|(sbp_[a-zA-Z0-9]{32,})'
+    r'|(sk-[a-zA-Z0-9]{20,})'
+    r'|(Mid-server-[a-zA-Z0-9\-_]{20,})',
+    caseSensitive: false,
+  );
+
+  static final _querySecretRegex = RegExp(
+    r'([?&](?:appid|key|api_key|apikey|access_token|refresh_token|token)=)([^&\s]+)',
     caseSensitive: false,
   );
 
   static final _passwordRegex = RegExp(
     r'(password|kata_sandi|secret|api_key|token)["\s:=]+([^\s,;"]+)',
+    caseSensitive: false,
+  );
+
+  static final _gpsQueryRegex = RegExp(
+    r'((?:lat|latitude)=[-+]?\d{1,3}\.\d+[^&\s]*&(lon|lng|longitude)=[-+]?\d{1,3}\.\d+)',
     caseSensitive: false,
   );
 
@@ -69,6 +85,12 @@ class AppLogger {
 
     sanitized = sanitized.replaceAllMapped(_tokenRegex, (_) => '[REDACTED_TOKEN]');
 
+    sanitized = sanitized.replaceAllMapped(_querySecretRegex, (match) {
+      return '${match.group(1)}[REDACTED]';
+    });
+
+    sanitized = sanitized.replaceAllMapped(_gpsQueryRegex, (_) => '[REDACTED_COORDS]');
+
     sanitized = sanitized.replaceAllMapped(_passwordRegex, (match) {
       final key = match.group(1);
       return '$key: [REDACTED]';
@@ -77,27 +99,37 @@ class AppLogger {
     return sanitized;
   }
 
+  void clearLogs() {
+    _inMemoryLogs.clear();
+  }
+
   void _addLog(LogLevel level, String tag, String message,
       [Object? error, StackTrace? stackTrace]) {
     final sanitizedMessage = sanitize(message);
-    final entry = AppLogEntry(
-      timestamp: DateTime.now(),
-      level: level,
-      tag: tag,
-      message: sanitizedMessage,
-      error: error,
-      stackTrace: stackTrace,
-    );
+    final sanitizedError = error != null ? sanitize(error.toString()) : null;
+    final sanitizedStack =
+        stackTrace != null ? sanitize(stackTrace.toString()) : null;
 
-    if (_inMemoryLogs.length >= _maxLogs) {
-      _inMemoryLogs.removeAt(0);
+    if (!kReleaseMode) {
+      final entry = AppLogEntry(
+        timestamp: DateTime.now(),
+        level: level,
+        tag: tag,
+        message: sanitizedMessage,
+        error: sanitizedError,
+        stackTrace: sanitizedStack,
+      );
+
+      if (_inMemoryLogs.length >= _maxLogs) {
+        _inMemoryLogs.removeAt(0);
+      }
+      _inMemoryLogs.add(entry);
     }
-    _inMemoryLogs.add(entry);
 
     if (kDebugMode) {
       final label = '[${level.name.toUpperCase()}][$tag] $sanitizedMessage';
-      if (error != null) {
-        debugPrint('$label | Error: $error');
+      if (sanitizedError != null) {
+        debugPrint('$label | Error: $sanitizedError');
       } else {
         debugPrint(label);
       }

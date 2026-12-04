@@ -1,12 +1,12 @@
 import 'dart:async';
 
 import 'package:equatable/equatable.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:agrinova/core/services/cache_service.dart';
 import 'package:agrinova/core/services/connectivity_service.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 part 'app_event.dart';
 part 'app_state.dart';
@@ -63,7 +63,7 @@ class AppBloc extends Bloc<AppEvent, AppState> {
       try {
         currentUser = Supabase.instance.client.auth.currentUser;
       } catch (e) {
-        debugPrint('AppBloc: Supabase not initialized or offline ($e)');
+        AppLogger().debug('Agrinova', 'AppBloc: Supabase not initialized or offline ($e)');
       }
 
       if (currentUser != null) {
@@ -71,16 +71,16 @@ class AppBloc extends Bloc<AppEvent, AppState> {
           isConnected: isConnected,
           offlineModeEnabled: offlineModeEnabled,
         ));
-        debugPrint(
+        AppLogger().debug('Agrinova', 
             'AppBloc: App ready. Connected: $isConnected, Offline mode: $offlineModeEnabled');
         // Sinkronkan subscription dari server di latar belakang saat startup
         unawaited(_cacheService.syncSubscriptionFromServer());
       } else {
         emit(AppLogin());
-        debugPrint('AppBloc: No authenticated user, showing login screen.');
+        AppLogger().debug('Agrinova', 'AppBloc: No authenticated user, showing login screen.');
       }
     } catch (e) {
-      debugPrint('AppBloc Error: $e');
+      AppLogger().debug('Agrinova', 'AppBloc Error: $e');
       emit(AppError(message: e.toString()));
     }
   }
@@ -95,7 +95,7 @@ class AppBloc extends Bloc<AppEvent, AppState> {
     final currentState = state;
     if (currentState is AppReady) {
       emit(currentState.copyWith(isConnected: event.isConnected));
-      debugPrint('AppBloc: Connectivity changed to ${event.isConnected}');
+      AppLogger().debug('Agrinova', 'AppBloc: Connectivity changed to ${event.isConnected}');
     }
   }
 
@@ -109,7 +109,7 @@ class AppBloc extends Bloc<AppEvent, AppState> {
       // Save preference
       await _cacheService.setOfflineMode(event.offlineMode);
       emit(currentState.copyWith(offlineModeEnabled: event.offlineMode));
-      debugPrint('AppBloc: Offline mode set to ${event.offlineMode}');
+      AppLogger().debug('Agrinova', 'AppBloc: Offline mode set to ${event.offlineMode}');
     }
   }
 
@@ -119,7 +119,7 @@ class AppBloc extends Bloc<AppEvent, AppState> {
   ) async {
     await _cacheService.setFirstTime(false);
     emit(AppLogin());
-    debugPrint('AppBloc: Onboarding complete, showing login screen.');
+    AppLogger().debug('Agrinova', 'AppBloc: Onboarding complete, showing login screen.');
   }
 
   /// Handle user successfully logged in
@@ -134,7 +134,7 @@ class AppBloc extends Bloc<AppEvent, AppState> {
       isConnected: isConnected,
       offlineModeEnabled: offlineModeEnabled,
     ));
-    debugPrint('AppBloc: User logged in, app ready.');
+    AppLogger().debug('Agrinova', 'AppBloc: User logged in, app ready.');
     unawaited(_cacheService.syncSubscriptionFromServer());
   }
 
@@ -144,7 +144,7 @@ class AppBloc extends Bloc<AppEvent, AppState> {
     Emitter<AppState> emit,
   ) {
     emit(AppLogin());
-    debugPrint('AppBloc: User logged out, showing login screen.');
+    AppLogger().debug('Agrinova', 'AppBloc: User logged out, showing login screen.');
   }
 
   /// Revalidasi sesi saat aplikasi kembali ke foreground.
@@ -161,7 +161,7 @@ class AppBloc extends Bloc<AppEvent, AppState> {
       // sudah tidak valid (sesi dicabut), server menolak -> AuthException.
       final refreshed = await Supabase.instance.client.auth.refreshSession();
       if (refreshed.session == null) {
-        debugPrint('AppBloc: Session revoked, showing login screen.');
+        AppLogger().debug('Agrinova', 'AppBloc: Session revoked, showing login screen.');
         emit(AppLogin());
       } else {
         // Sync subscription dari database saat app aktif kembali
@@ -169,11 +169,11 @@ class AppBloc extends Bloc<AppEvent, AppState> {
       }
     } on AuthException catch (e) {
       // Refresh token ditolak server -> sesi dicabut / kedaluwarsa permanen
-      debugPrint('AppBloc: Session revoked ($e), showing login screen.');
+      AppLogger().debug('Agrinova', 'AppBloc: Session revoked ($e), showing login screen.');
       emit(AppLogin());
     } catch (e) {
       // Offline / jaringan gagal -> tetap di AppReady dan andalkan cache
-      debugPrint('AppBloc: Session revalidation failed ($e)');
+      AppLogger().debug('Agrinova', 'AppBloc: Session revalidation failed ($e)');
     }
   }
 

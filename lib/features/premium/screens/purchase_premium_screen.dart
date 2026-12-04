@@ -6,6 +6,7 @@ import 'package:agrinova/core/constants/colors.dart';
 import 'package:agrinova/core/services/cache_service.dart';
 import 'package:agrinova/core/services/midtrans_service.dart';
 import 'package:agrinova/widgets/app_toast.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 class PurchasePremiumScreen extends StatefulWidget {
   const PurchasePremiumScreen({super.key});
@@ -150,7 +151,7 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
         paymentUrl = result.redirectUrl;
         orderId = result.orderId;
       } catch (e) {
-        debugPrint('createTransaction error, fallback to direct paymentLink: $e');
+        AppLogger().debug('Agrinova', 'createTransaction error, fallback to direct paymentLink: $e');
         if (paymentUrl == null) rethrow;
       }
 

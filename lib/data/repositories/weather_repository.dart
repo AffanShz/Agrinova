@@ -1,7 +1,7 @@
-import 'package:flutter/foundation.dart';
 import 'package:agrinova/data/datasources/weather_service.dart';
 import 'package:agrinova/data/datasources/location_service.dart';
 import 'package:agrinova/core/services/cache_service.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 /// Repository untuk mengelola data Cuaca
 /// Abstraksi antara BLoC dan datasource (API/Cache)
@@ -105,7 +105,7 @@ class WeatherRepository {
     if (lat == null && cachedCoords == null) {
       // Tidak ada koordinat GPS maupun cache: hindari koordinat hardcoded palsu
       if (cachedWeather != null) return cachedWeather;
-      debugPrint('WeatherRepository: No GPS or cached coordinates available, using fallback');
+      AppLogger().debug('Agrinova', 'WeatherRepository: No GPS or cached coordinates available, using fallback');
       return _buildDummyCurrentWeather();
     }
 
@@ -113,7 +113,7 @@ class WeatherRepository {
     double resolvedLon = lon ?? cachedCoords!['longitude']!;
 
     if (cachedWeather != null) {
-      debugPrint('WeatherRepository: Loaded weather from cache');
+      AppLogger().debug('Agrinova', 'WeatherRepository: Loaded weather from cache');
 
       if (offlineMode) {
         return cachedWeather;
@@ -126,7 +126,7 @@ class WeatherRepository {
           await _weatherService.fetchCurrentWeather(lat: resolvedLat, lon: resolvedLon);
       return weather;
     } catch (e) {
-      debugPrint('WeatherRepository: API error - $e');
+      AppLogger().debug('Agrinova', 'WeatherRepository: API error - $e');
 
       // Fallback ke cache jika API gagal
       if (cachedWeather != null) {
@@ -134,7 +134,7 @@ class WeatherRepository {
       }
 
       // Fallback terakhir: gunakan dummy data lokal
-      debugPrint('WeatherRepository: Using dummy weather data as fallback');
+      AppLogger().debug('Agrinova', 'WeatherRepository: Using dummy weather data as fallback');
       return _buildDummyCurrentWeather();
     }
   }
@@ -155,7 +155,7 @@ class WeatherRepository {
     final cachedCoords = _cacheService.getCachedCoordinates();
     if (lat == null && cachedCoords == null) {
       if (cachedForecast != null) return cachedForecast;
-      debugPrint('WeatherRepository: No GPS or cached coordinates available, using fallback forecast');
+      AppLogger().debug('Agrinova', 'WeatherRepository: No GPS or cached coordinates available, using fallback forecast');
       return _buildDummyForecast();
     }
 
@@ -163,7 +163,7 @@ class WeatherRepository {
     double resolvedLon = lon ?? cachedCoords!['longitude']!;
 
     if (cachedForecast != null) {
-      debugPrint('WeatherRepository: Loaded forecast from cache');
+      AppLogger().debug('Agrinova', 'WeatherRepository: Loaded forecast from cache');
 
       if (offlineMode) {
         return cachedForecast;
@@ -175,7 +175,7 @@ class WeatherRepository {
       final forecast = await _weatherService.fetchForecast(lat: resolvedLat, lon: resolvedLon);
       return forecast['list'] ?? [];
     } catch (e) {
-      debugPrint('WeatherRepository: API error - $e');
+      AppLogger().debug('Agrinova', 'WeatherRepository: API error - $e');
 
       // Fallback ke cache jika API gagal
       if (cachedForecast != null) {
@@ -183,7 +183,7 @@ class WeatherRepository {
       }
 
       // Fallback terakhir: gunakan dummy forecast lokal
-      debugPrint('WeatherRepository: Using dummy forecast data as fallback');
+      AppLogger().debug('Agrinova', 'WeatherRepository: Using dummy forecast data as fallback');
       return _buildDummyForecast();
     }
   }
@@ -210,7 +210,7 @@ class WeatherRepository {
         'short': shortStr?.isNotEmpty == true ? shortStr : locationStr,
       };
     } catch (e) {
-      debugPrint('WeatherRepository: Location error - $e');
+      AppLogger().debug('Agrinova', 'WeatherRepository: Location error - $e');
       // Fallback ke cached location atau dummy
       final cachedFull = _cacheService.getCachedDetailedLocation() ?? 'Jakarta, Indonesia';
       final cachedShort = _cacheService.getCachedShortLocation() ?? cachedFull;

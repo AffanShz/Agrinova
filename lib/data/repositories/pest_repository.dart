@@ -1,6 +1,6 @@
-import 'package:flutter/foundation.dart';
 import 'package:agrinova/data/datasources/pest_services.dart';
 import 'package:agrinova/core/services/cache_service.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 /// Repository untuk mengelola data Hama/Penyakit
 /// Abstraksi antara BLoC dan datasource (API/Cache)
@@ -28,7 +28,7 @@ class PestRepository {
     if (!forceRefresh) {
       cachedData = _cacheService.getCachedPests();
       if (cachedData != null && cachedData.isNotEmpty) {
-        debugPrint(
+        AppLogger().debug('Agrinova', 
             'PestRepository: Loaded ${cachedData.length} pests from cache');
 
         // Jika offline mode, langsung return cache
@@ -53,10 +53,10 @@ class PestRepository {
         await _cacheService.savePestsData(pests);
       }
 
-      debugPrint('PestRepository: Fetched ${pests.length} pests from API');
+      AppLogger().debug('Agrinova', 'PestRepository: Fetched ${pests.length} pests from API');
       return pests;
     } catch (e) {
-      debugPrint('PestRepository: API error - $e');
+      AppLogger().debug('Agrinova', 'PestRepository: API error - $e');
 
       // Fallback ke cache jika API gagal
       if (cachedData != null && cachedData.isNotEmpty) {

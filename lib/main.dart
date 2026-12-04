@@ -78,11 +78,11 @@ Future<void> main() async {
     ).timeout(const Duration(seconds: 10));
     appStartedOffline = false;
   } on TimeoutException {
-    debugPrint('Supabase initialization timeout - continuing offline');
+    AppLogger().debug('Agrinova', 'Supabase initialization timeout - continuing offline');
     appStartedOffline = true;
     CacheService().setConnected(false);
   } catch (e) {
-    debugPrint('Supabase initialization error: $e - continuing offline');
+    AppLogger().debug('Agrinova', 'Supabase initialization error: $e - continuing offline');
     appStartedOffline = true;
     CacheService().setConnected(false);
   }

@@ -1,5 +1,5 @@
-import 'package:flutter/foundation.dart';
 import 'package:agrinova/data/datasources/planting_schedule_service.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 /// Repository untuk mengelola Jadwal Tanam
 /// Mendukung arsitektur Offline-First (Hive) dan Cloud Sync (Supabase)
@@ -14,10 +14,10 @@ class CalendarRepository {
   Future<List<Map<String, dynamic>>> fetchSchedules() async {
     try {
       final schedules = await _scheduleService.fetchSchedules();
-      debugPrint('CalendarRepository: Loaded ${schedules.length} schedules');
+      AppLogger().debug('Agrinova', 'CalendarRepository: Loaded ${schedules.length} schedules');
       return schedules;
     } catch (e) {
-      debugPrint('CalendarRepository: Error fetching schedules - $e');
+      AppLogger().debug('Agrinova', 'CalendarRepository: Error fetching schedules - $e');
       rethrow;
     }
   }
@@ -34,10 +34,10 @@ class CalendarRepository {
         tanggalTanam: tanggalTanam,
         catatan: catatan,
       );
-      debugPrint('CalendarRepository: Added schedule with ID $id');
+      AppLogger().debug('Agrinova', 'CalendarRepository: Added schedule with ID $id');
       return id;
     } catch (e) {
-      debugPrint('CalendarRepository: Error adding schedule - $e');
+      AppLogger().debug('Agrinova', 'CalendarRepository: Error adding schedule - $e');
       rethrow;
     }
   }
@@ -56,9 +56,9 @@ class CalendarRepository {
         tanggalTanam: tanggalTanam,
         catatan: catatan,
       );
-      debugPrint('CalendarRepository: Updated schedule $id');
+      AppLogger().debug('Agrinova', 'CalendarRepository: Updated schedule $id');
     } catch (e) {
-      debugPrint('CalendarRepository: Error updating schedule - $e');
+      AppLogger().debug('Agrinova', 'CalendarRepository: Error updating schedule - $e');
       rethrow;
     }
   }
@@ -67,9 +67,9 @@ class CalendarRepository {
   Future<void> deleteSchedule(int id) async {
     try {
       await _scheduleService.deleteSchedule(id);
-      debugPrint('CalendarRepository: Deleted schedule $id');
+      AppLogger().debug('Agrinova', 'CalendarRepository: Deleted schedule $id');
     } catch (e) {
-      debugPrint('CalendarRepository: Error deleting schedule - $e');
+      AppLogger().debug('Agrinova', 'CalendarRepository: Error deleting schedule - $e');
       rethrow;
     }
   }
