@@ -153,7 +153,7 @@ class _ChatbotViewState extends State<_ChatbotView> {
         lower.contains('429')) {
       return 'Terlalu banyak permintaan, coba lagi nanti.';
     }
-    return raw;
+    return 'Terjadi kendala saat menghubungi Asisten Tani. Silakan coba lagi.';
   }
 
   void _scrollToBottom() {

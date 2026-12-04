@@ -41,8 +41,9 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
         focusedDate: now,
       ));
     } catch (e) {
-      AppLogger().debug('Agrinova', 'CalendarBloc Error: $e');
-      emit(CalendarError(message: e.toString()));
+      AppLogger().warning('CalendarBloc', 'Load schedules error', e);
+      emit(const CalendarError(
+          message: 'Gagal memuat jadwal tanam. Silakan coba lagi.'));
     }
   }
 
@@ -89,8 +90,9 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
         focusedDate: focusedDate,
       ));
     } catch (e) {
-      AppLogger().debug('Agrinova', 'CalendarBloc Add Error: $e');
-      emit(CalendarError(message: 'Gagal menambah jadwal: $e'));
+      AppLogger().warning('CalendarBloc', 'Add schedule error', e);
+      emit(const CalendarError(
+          message: 'Gagal menambah jadwal. Silakan coba lagi.'));
     }
   }
 
@@ -136,8 +138,9 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
         focusedDate: focusedDate,
       ));
     } catch (e) {
-      AppLogger().debug('Agrinova', 'CalendarBloc Update Error: $e');
-      emit(CalendarError(message: 'Gagal mengupdate jadwal: $e'));
+      AppLogger().warning('CalendarBloc', 'Update schedule error', e);
+      emit(const CalendarError(
+          message: 'Gagal memperbarui jadwal. Silakan coba lagi.'));
     }
   }
 
@@ -157,8 +160,9 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
         emit(currentState.copyWith(schedules: schedules));
       }
     } catch (e) {
-      AppLogger().debug('Agrinova', 'CalendarBloc Delete Error: $e');
-      emit(CalendarError(message: 'Gagal menghapus jadwal: $e'));
+      AppLogger().warning('CalendarBloc', 'Delete schedule error', e);
+      emit(const CalendarError(
+          message: 'Gagal menghapus jadwal. Silakan coba lagi.'));
     }
   }
 

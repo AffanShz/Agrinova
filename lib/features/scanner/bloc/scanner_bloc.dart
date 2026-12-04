@@ -154,7 +154,9 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       emit(ScannerImagePicked(image.path));
       return image.path;
     } catch (e) {
-      emit(ScannerError('Gagal mengambil gambar: $e'));
+      AppLogger().warning('ScannerBloc', 'Pick image failed', e);
+      emit(const ScannerError(
+          'Gagal mengambil gambar. Periksa izin kamera atau galeri.'));
       return null;
     }
   }
@@ -179,7 +181,9 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         AppLogger().debug('Agrinova', 'PestScanner: Image uploaded to $cloudImageUrl');
       } catch (e) {
         if (plantType == 'Tomat') {
-          throw Exception('Gagal mengunggah gambar ke cloud storage: $e');
+          AppLogger().warning('ScannerBloc', 'Upload image failed', e);
+          throw Exception(
+              'Gagal mengunggah gambar untuk analisis. Silakan coba lagi.');
         }
         AppLogger().debug('Agrinova', 'PestScanner: Upload gagal (non-fatal untuk $plantType): $e');
       }

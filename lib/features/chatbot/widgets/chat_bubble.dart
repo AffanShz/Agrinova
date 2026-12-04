@@ -17,6 +17,7 @@ import 'package:agrinova/features/drugs/screens/drug_screen.dart';
 import 'package:agrinova/features/scanner/screens/scanner_screen.dart';
 import 'package:agrinova/features/weather/screens/weather_detail_screen.dart';
 import 'package:agrinova/core/services/app_logger.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 
 class DrugCatalogLoader {
   static List<Map<String, dynamic>>? _cachedCatalog;
@@ -864,7 +865,10 @@ class ChatBubble extends StatelessWidget {
       final jsonStr = match.group(1);
       if (jsonStr != null) {
         try {
-          return jsonDecode(jsonStr) as Map<String, dynamic>;
+          final parsed = jsonDecode(jsonStr) as Map<String, dynamic>;
+          return SecurityValidators.validateCalendarActionProposal(parsed)
+              ? parsed
+              : null;
         } catch (e) {
           AppLogger().debug('Agrinova', 'Error parsing propose action json: $e');
         }
@@ -880,7 +884,10 @@ class ChatBubble extends StatelessWidget {
       final jsonStr = match.group(1);
       if (jsonStr != null) {
         try {
-          return jsonDecode(jsonStr) as Map<String, dynamic>;
+          final parsed = jsonDecode(jsonStr) as Map<String, dynamic>;
+          return SecurityValidators.validateCalendarActionProposal(parsed)
+              ? parsed
+              : null;
         } catch (e) {
           AppLogger().debug('Agrinova', 'Error parsing raw propose action json: $e');
         }

@@ -118,10 +118,18 @@ class NotificationService {
         priority: Priority.high,
         ticker: 'Peringatan',
         color: Color(0xFFD32F2F),
+        visibility: NotificationVisibility.private,
       );
 
-      const NotificationDetails platformDetails =
-          NotificationDetails(android: androidDetails);
+      const DarwinNotificationDetails iosDetails = DarwinNotificationDetails(
+        presentAlert: true,
+        presentSound: true,
+      );
+
+      const NotificationDetails platformDetails = NotificationDetails(
+        android: androidDetails,
+        iOS: iosDetails,
+      );
 
       await _notificationsPlugin.show(
         id,
@@ -215,6 +223,11 @@ class NotificationService {
             icon: '@mipmap/launcher_icon',
             playSound: true,
             enableVibration: true,
+            visibility: NotificationVisibility.private,
+          ),
+          iOS: DarwinNotificationDetails(
+            presentAlert: true,
+            presentSound: true,
           ),
         ),
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
