@@ -11,6 +11,7 @@ import 'package:agrinova/core/services/notification_service.dart';
 import 'package:agrinova/core/services/notification_scheduler.dart';
 import 'package:agrinova/widgets/custom_time_picker.dart';
 import 'package:agrinova/core/constants/monthly_activities.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 // ==========================================
 // 1. WIDGET PICKER JAM DENGAN TOMBOL
@@ -46,7 +47,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
     if (_hasRescheduledNotifications) return;
     _hasRescheduledNotifications = true;
 
-    debugPrint(
+    AppLogger().debug('Agrinova', 
         '🔄 Rescheduling notifications for ${schedules.length} existing schedules...');
 
     for (final schedule in schedules) {
@@ -61,14 +62,14 @@ class _CalendarScreenState extends State<CalendarScreen> {
           final time = TimeOfDay(hour: dateTime.hour, minute: dateTime.minute);
           await _scheduleNotifications(id, name, dateTime, time);
         } else {
-          debugPrint('   ⏭️ Skipping past schedule: $name (ID: $id)');
+          AppLogger().debug('Agrinova', '   ⏭️ Skipping past schedule: $name (ID: $id)');
         }
       } catch (e) {
-        debugPrint('   ❌ Error rescheduling: $e');
+        AppLogger().debug('Agrinova', '   ❌ Error rescheduling: $e');
       }
     }
 
-    debugPrint('✅ Notification rescheduling complete');
+    AppLogger().debug('Agrinova', '✅ Notification rescheduling complete');
 
     // Print all pending notifications for debugging
     await NotificationService().printPendingNotifications();
@@ -828,12 +829,12 @@ class _CalendarScreenState extends State<CalendarScreen> {
       final timeFormatted =
           '${time.hour}:${time.minute.toString().padLeft(2, '0')}';
 
-      debugPrint(
+      AppLogger().debug('Agrinova', 
           '📅 Scheduling notifications for: $plantName at $dateTime (ID: $scheduleId)');
 
       // 1. Notifikasi tepat waktu
       final atTimeDate = dateTime;
-      debugPrint('   ⏰ At time: $atTimeDate');
+      AppLogger().debug('Agrinova', '   ⏰ At time: $atTimeDate');
       if (atTimeDate.isAfter(DateTime.now())) {
         await notif.scheduleNotification(
           id: 100000 + scheduleId * 10 + 0,
@@ -841,14 +842,14 @@ class _CalendarScreenState extends State<CalendarScreen> {
           body: 'Sekarang saatnya kegiatan $plantName.',
           scheduledDate: atTimeDate,
         );
-        debugPrint('   ✅ At-time notification scheduled');
+        AppLogger().debug('Agrinova', '   ✅ At-time notification scheduled');
       } else {
-        debugPrint('   ⚠️ At-time skipped (already passed)');
+        AppLogger().debug('Agrinova', '   ⚠️ At-time skipped (already passed)');
       }
 
       // 2. Notifikasi 1 hari (24 jam) sebelum
       final oneDayBefore = dateTime.subtract(const Duration(days: 1));
-      debugPrint('   📆 1 day before: $oneDayBefore');
+      AppLogger().debug('Agrinova', '   📆 1 day before: $oneDayBefore');
       if (oneDayBefore.isAfter(DateTime.now())) {
         await notif.scheduleNotification(
           id: 100000 + scheduleId * 10 + 1,
@@ -856,14 +857,14 @@ class _CalendarScreenState extends State<CalendarScreen> {
           body: 'Besok jam $timeFormatted ada kegiatan: $plantName',
           scheduledDate: oneDayBefore,
         );
-        debugPrint('   ✅ 1-day-before notification scheduled');
+        AppLogger().debug('Agrinova', '   ✅ 1-day-before notification scheduled');
       } else {
-        debugPrint('   ⚠️ 1-day-before skipped (already passed)');
+        AppLogger().debug('Agrinova', '   ⚠️ 1-day-before skipped (already passed)');
       }
 
       // 3. Notifikasi 1 jam sebelum
       final oneHourBefore = dateTime.subtract(const Duration(hours: 1));
-      debugPrint('   ⏰ 1 hour before: $oneHourBefore');
+      AppLogger().debug('Agrinova', '   ⏰ 1 hour before: $oneHourBefore');
       if (oneHourBefore.isAfter(DateTime.now())) {
         await notif.scheduleNotification(
           id: 100000 + scheduleId * 10 + 2,
@@ -871,14 +872,14 @@ class _CalendarScreenState extends State<CalendarScreen> {
           body: '1 jam lagi jam $timeFormatted ada kegiatan: $plantName',
           scheduledDate: oneHourBefore,
         );
-        debugPrint('   ✅ 1-hour-before notification scheduled');
+        AppLogger().debug('Agrinova', '   ✅ 1-hour-before notification scheduled');
       } else {
-        debugPrint('   ⚠️ 1-hour-before skipped (already passed)');
+        AppLogger().debug('Agrinova', '   ⚠️ 1-hour-before skipped (already passed)');
       }
 
-      debugPrint('📅 Notification scheduling complete for: $plantName');
+      AppLogger().debug('Agrinova', '📅 Notification scheduling complete for: $plantName');
     } catch (e) {
-      debugPrint('❌ Error scheduling notifications: $e');
+      AppLogger().debug('Agrinova', '❌ Error scheduling notifications: $e');
       // Don't rethrow - we don't want notification failures to crash the app
     }
   }

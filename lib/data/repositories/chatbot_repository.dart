@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:intl/intl.dart';
 import 'package:agrinova/core/services/cache_service.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 import 'package:agrinova/data/datasources/chatbot_service.dart';
 import 'package:agrinova/data/models/chat_message.dart';
 import 'package:agrinova/data/models/chat_session.dart';
@@ -185,6 +186,10 @@ Jika pertanyaan DI LUAR topik pertanian, perkebunan, atau fitur AgriNova, tolak 
     String sanitized = input.trim();
     if (sanitized.length > 500) {
       sanitized = sanitized.substring(0, 500);
+    }
+
+    if (SecurityValidators.detectPromptInjection(sanitized)) {
+      return '';
     }
 
     final lower = sanitized.toLowerCase();

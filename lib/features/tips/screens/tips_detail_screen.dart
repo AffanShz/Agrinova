@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:agrinova/core/constants/colors.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 
 class TipsDetailScreen extends StatelessWidget {
   final Map<String, dynamic> tipData;
@@ -285,9 +286,8 @@ class TipsDetailScreen extends StatelessWidget {
   // ─────────────────────────────────────────────────────────────────────────
 
   Future<void> _openLink(String? href) async {
-    if (href == null || href.isEmpty) return;
-    final uri = Uri.tryParse(href);
-    if (uri == null) return;
+    if (!SecurityValidators.isSafeExternalUrl(href, httpsOnly: true)) return;
+    final uri = Uri.parse(href!.trim());
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
     }

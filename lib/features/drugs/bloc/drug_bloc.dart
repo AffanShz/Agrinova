@@ -1,8 +1,8 @@
 import 'package:equatable/equatable.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:agrinova/data/repositories/drug_repository.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 part 'drug_event.dart';
 part 'drug_state.dart';
@@ -35,7 +35,7 @@ class DrugBloc extends Bloc<DrugEvent, DrugState> {
         filteredDrugs: drugs,
       ));
     } catch (e) {
-      debugPrint('DrugBloc Error: $e');
+      AppLogger().debug('Agrinova', 'DrugBloc Error: $e');
       emit(const DrugError(
         message:
             'Gagal memuat data obat tanaman. Pastikan file katalog_obat_tanaman.json tersedia dan format JSON benar.',
@@ -70,7 +70,7 @@ class DrugBloc extends Bloc<DrugEvent, DrugState> {
         searchQuery: query,
       ));
     } catch (e) {
-      debugPrint('DrugBloc Refresh Error: $e');
+      AppLogger().debug('Agrinova', 'DrugBloc Refresh Error: $e');
       // Tetap di state sekarang jika refresh gagal
     }
   }

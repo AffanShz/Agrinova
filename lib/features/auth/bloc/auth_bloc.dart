@@ -1,5 +1,7 @@
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 import 'package:agrinova/data/repositories/auth_repository.dart';
 import 'package:agrinova/core/services/cache_service.dart';
 
@@ -83,12 +85,15 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     emit(AuthLoading());
     try {
       await _authRepository.signOut();
-      final cacheService = CacheService();
-      await cacheService.clearAllCache();
-      emit(AuthInitial());
     } catch (e) {
-      emit(AuthFailure(message: _parseError(e)));
+      AppLogger().warning('AuthBloc', 'Remote signOut failed, forcing local signOut', e);
+      try {
+        await Supabase.instance.client.auth.signOut(scope: SignOutScope.local);
+      } catch (_) {}
+    } finally {
+      await CacheService().clearAllCache();
     }
+    emit(AuthInitial());
   }
 
   String _parseError(Object e) {
@@ -103,7 +108,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
       return 'Email sudah terdaftar.';
     }
     if (msg.contains('Password should be at least')) {
-      return 'Password minimal 6 karakter.';
+      return 'Password minimal 8 karakter dan mengandung huruf serta angka.';
     }
     if (msg.contains('Unable to validate email address')) {
       return 'Format email tidak valid.';

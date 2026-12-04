@@ -1,8 +1,8 @@
 import 'package:equatable/equatable.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:agrinova/data/repositories/calendar_repository.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 part 'calendar_event.dart';
 part 'calendar_state.dart';
@@ -41,8 +41,9 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
         focusedDate: now,
       ));
     } catch (e) {
-      debugPrint('CalendarBloc Error: $e');
-      emit(CalendarError(message: e.toString()));
+      AppLogger().warning('CalendarBloc', 'Load schedules error', e);
+      emit(const CalendarError(
+          message: 'Gagal memuat jadwal tanam. Silakan coba lagi.'));
     }
   }
 
@@ -89,8 +90,9 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
         focusedDate: focusedDate,
       ));
     } catch (e) {
-      debugPrint('CalendarBloc Add Error: $e');
-      emit(CalendarError(message: 'Gagal menambah jadwal: $e'));
+      AppLogger().warning('CalendarBloc', 'Add schedule error', e);
+      emit(const CalendarError(
+          message: 'Gagal menambah jadwal. Silakan coba lagi.'));
     }
   }
 
@@ -136,8 +138,9 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
         focusedDate: focusedDate,
       ));
     } catch (e) {
-      debugPrint('CalendarBloc Update Error: $e');
-      emit(CalendarError(message: 'Gagal mengupdate jadwal: $e'));
+      AppLogger().warning('CalendarBloc', 'Update schedule error', e);
+      emit(const CalendarError(
+          message: 'Gagal memperbarui jadwal. Silakan coba lagi.'));
     }
   }
 
@@ -157,8 +160,9 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
         emit(currentState.copyWith(schedules: schedules));
       }
     } catch (e) {
-      debugPrint('CalendarBloc Delete Error: $e');
-      emit(CalendarError(message: 'Gagal menghapus jadwal: $e'));
+      AppLogger().warning('CalendarBloc', 'Delete schedule error', e);
+      emit(const CalendarError(
+          message: 'Gagal menghapus jadwal. Silakan coba lagi.'));
     }
   }
 

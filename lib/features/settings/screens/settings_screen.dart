@@ -279,9 +279,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   onTap: () async {
                     try {
                       await Supabase.instance.client.auth.signOut();
-                      await CacheService().clearAllCache();
                     } catch (e) {
-                      AppLogger().debug('Agrinova', 'Sign out error: $e');
+                      AppLogger().warning('SettingsScreen', 'Remote sign out error, forcing local signOut', e);
+                      try {
+                        await Supabase.instance.client.auth
+                            .signOut(scope: SignOutScope.local);
+                      } catch (_) {}
+                    } finally {
+                      await CacheService().clearAllCache();
                     }
                     if (context.mounted) {
                       context.read<AppBloc>().add(AppLoggedOut());

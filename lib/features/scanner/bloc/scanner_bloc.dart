@@ -1,7 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -9,6 +8,7 @@ import '../../../data/datasources/pest_scanner_service.dart';
 import '../../../data/datasources/pest_services.dart';
 import 'scanner_event.dart';
 import 'scanner_state.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
   final ImagePicker _picker = ImagePicker();
@@ -82,7 +82,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       try {
         cloudImageUrl = await _pestService.uploadImage(imagePath);
       } catch (e) {
-        debugPrint('PestScanner: Upload image for history failed (non-fatal): $e');
+        AppLogger().debug('Agrinova', 'PestScanner: Upload image for history failed (non-fatal): $e');
       }
 
       // Ambil detail penyakit dari DB jika ada
@@ -134,7 +134,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         recommendedDrugs: recommendedDrugs,
       ));
     } catch (e) {
-      debugPrint('ScannerBloc error: $e');
+      AppLogger().debug('Agrinova', 'ScannerBloc error: $e');
       emit(const ScannerError(
           'Gambar tidak terdeteksi sebagai tanaman. Silakan foto ulang tanaman atau daun dengan jelas.'));
     }
@@ -154,7 +154,9 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       emit(ScannerImagePicked(image.path));
       return image.path;
     } catch (e) {
-      emit(ScannerError('Gagal mengambil gambar: $e'));
+      AppLogger().warning('ScannerBloc', 'Pick image failed', e);
+      emit(const ScannerError(
+          'Gagal mengambil gambar. Periksa izin kamera atau galeri.'));
       return null;
     }
   }
@@ -176,12 +178,14 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
           emit(const ScannerLoading(message: 'Mengunggah gambar untuk analisis...'));
         }
         cloudImageUrl = await _pestService.uploadImage(imagePath);
-        debugPrint('PestScanner: Image uploaded to $cloudImageUrl');
+        AppLogger().debug('Agrinova', 'PestScanner: Image uploaded to $cloudImageUrl');
       } catch (e) {
         if (plantType == 'Tomat') {
-          throw Exception('Gagal mengunggah gambar ke cloud storage: $e');
+          AppLogger().warning('ScannerBloc', 'Upload image failed', e);
+          throw Exception(
+              'Gagal mengunggah gambar untuk analisis. Silakan coba lagi.');
         }
-        debugPrint('PestScanner: Upload gagal (non-fatal untuk $plantType): $e');
+        AppLogger().debug('Agrinova', 'PestScanner: Upload gagal (non-fatal untuk $plantType): $e');
       }
 
       // 2. Jalankan model penyakit sesuai jenis tanaman (HuggingFace)
@@ -321,7 +325,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         }
       }
     } catch (e) {
-      debugPrint('Error loading recommended drugs: $e');
+      AppLogger().debug('Agrinova', 'Error loading recommended drugs: $e');
     }
     return recommendedDrugs;
   }

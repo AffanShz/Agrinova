@@ -1,11 +1,11 @@
 import 'dart:io';
 import 'package:equatable/equatable.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:agrinova/data/models/chat_message.dart';
 import 'package:agrinova/data/models/chat_session.dart';
 import 'package:agrinova/core/services/cache_service.dart';
 import 'package:agrinova/data/repositories/chatbot_repository.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 part 'chatbot_event.dart';
 part 'chatbot_state.dart';
@@ -265,7 +265,7 @@ class ChatbotBloc extends Bloc<ChatbotEvent, ChatbotState> {
       }
 
       if (isClosed) return;
-      debugPrint('ChatbotBloc Error: $e');
+      AppLogger().debug('Agrinova', 'ChatbotBloc Error: $e');
       currentMessages[botIndex] = ChatMessage(
         id: botMessage.id,
         role: MessageRole.bot,

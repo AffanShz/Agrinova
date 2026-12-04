@@ -70,11 +70,14 @@
 # URL Launcher
 -keep class io.flutter.plugins.urllauncher.** { *; }
 
-# General Android
--keep class android.** { *; }
--keep class androidx.** { *; }
--dontwarn android.**
--dontwarn androidx.**
+# R8 log stripping in release builds (MASVS-STORAGE-2 / MASWE-0001)
+-assumenosideeffects class android.util.Log {
+    public static boolean isLoggable(java.lang.String, int);
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+    public static int w(...);
+}
 
 # Prevent R8 from stripping interfaces
 -keepattributes *Annotation*

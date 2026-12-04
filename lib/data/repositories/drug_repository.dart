@@ -1,8 +1,8 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:agrinova/core/services/cache_service.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 /// Repository untuk mengelola data Obat Tanaman
 /// Abstraksi antara BLoC dan datasource (asset JSON lokal & local Hive cache)
@@ -28,7 +28,7 @@ class DrugRepository {
       final cached = _cacheService.getCachedDrugs();
       if (cached != null && cached.isNotEmpty) {
         _cachedDrugs = cached;
-        debugPrint('DrugRepository: Loaded ${cached.length} drugs from Hive cache');
+        AppLogger().debug('Agrinova', 'DrugRepository: Loaded ${cached.length} drugs from Hive cache');
         return cached;
       }
     }
@@ -39,7 +39,7 @@ class DrugRepository {
       final cached = _cacheService.getCachedDrugs();
       if (cached != null && cached.isNotEmpty) {
         _cachedDrugs = cached;
-        debugPrint('DrugRepository: Offline mode active, loaded ${cached.length} drugs from cache');
+        AppLogger().debug('Agrinova', 'DrugRepository: Offline mode active, loaded ${cached.length} drugs from cache');
         return cached;
       }
     }
@@ -73,10 +73,10 @@ class DrugRepository {
       await _cacheService.saveDrugsData(drugs);
 
       _cachedDrugs = drugs;
-      debugPrint('DrugRepository: Loaded ${drugs.length} drugs from asset & saved to Hive cache');
+      AppLogger().debug('Agrinova', 'DrugRepository: Loaded ${drugs.length} drugs from asset & saved to Hive cache');
       return drugs;
     } catch (e) {
-      debugPrint('DrugRepository error: $e');
+      AppLogger().debug('Agrinova', 'DrugRepository error: $e');
       final cached = _cacheService.getCachedDrugs();
       if (cached != null && cached.isNotEmpty) {
         _cachedDrugs = cached;
