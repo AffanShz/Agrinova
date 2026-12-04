@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:agrinova/core/constants/env_config.dart';
 import 'package:agrinova/core/services/app_logger.dart';
+import 'package:agrinova/core/services/pinned_http_client.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 
 /// Service yang membungkus seluruh model AI HuggingFace Space:
 /// - MODEL_PLANT  : deteksi jenis tanaman (Padi/Teh/Tomat) - multipart file
@@ -14,6 +16,15 @@ import 'package:agrinova/core/services/app_logger.dart';
 ///
 /// Seluruh output dinormalisasi ke {label, confidence} dengan confidence 0..1.
 class PestScannerService {
+  final http.Client _httpClient;
+
+  PestScannerService({http.Client? httpClient})
+      : _httpClient = httpClient ??
+            PinnedHttpClient(
+              hostPins: EnvConfig.parseSslCertPins(),
+              timeout: _hfTimeout,
+            );
+
   // HuggingFace Spaces need up to 90s to wake from sleep (cold start)
   static const Duration _hfTimeout = Duration(seconds: 90);
   // Gemini Vision fast failover timeout (45s per model attempt)
@@ -43,7 +54,7 @@ class PestScannerService {
       final Uri url = Uri.parse('${EnvConfig.modelTomatoUrl}/predict');
       AppLogger().debug('Agrinova', 'PestScannerService[MODEL_TOMATO]: POST to $url');
 
-      final response = await http
+      final response = await _httpClient
           .post(
             url,
             headers: {
@@ -119,13 +130,22 @@ class PestScannerService {
     required String tag,
   }) async {
     try {
+      final fileLength = await image.length();
+      if (fileLength > SecurityValidators.defaultMaxImageBytes) {
+        throw const FormatException(
+            'Ukuran gambar terlalu besar (maksimal 10MB).');
+      }
+      final bytes = await image.readAsBytes();
+      SecurityValidators.validateImageBytes(bytes);
+
       final Uri url = Uri.parse('$baseUrl$path');
       AppLogger().debug('Agrinova', 'PestScannerService[$tag]: POST (multipart) to $url');
 
       final request = http.MultipartRequest('POST', url)
-        ..files.add(await http.MultipartFile.fromPath('file', image.path));
+        ..files.add(http.MultipartFile.fromBytes('file', bytes,
+            filename: 'plant_scan.jpg'));
 
-      final streamed = await request.send().timeout(_hfTimeout);
+      final streamed = await _httpClient.send(request).timeout(_hfTimeout);
       final response =
           await http.Response.fromStream(streamed).timeout(const Duration(seconds: 30));
 
@@ -158,8 +178,12 @@ class PestScannerService {
       throw Exception('GEMINI_API_KEY tidak ditemukan pada konfigurasi aplikasi.');
     }
 
+    final fileLength = await imageFile.length();
+    if (fileLength > SecurityValidators.defaultMaxImageBytes) {
+      throw const FormatException('Ukuran gambar terlalu besar (maksimal 10MB).');
+    }
     final bytes = await imageFile.readAsBytes();
-    final mimeType = _getMimeType(imageFile.path);
+    final mimeType = SecurityValidators.validateImageBytes(bytes);
     final base64Image = base64Encode(bytes);
 
     const candidateModels = [
@@ -212,7 +236,7 @@ BERIKAN KELUARAN HANYA DALAM FORMAT JSON BERSIH (Strict JSON format tanpa markdo
       ]
     });
 
-    Object? lastError;
+    var hadFailure = false;
 
     for (final model in candidateModels) {
       final Uri url = Uri.parse(
@@ -222,7 +246,7 @@ BERIKAN KELUARAN HANYA DALAM FORMAT JSON BERSIH (Strict JSON format tanpa markdo
       try {
         AppLogger().debug('Agrinova', 'PestScannerService[GeminiVision]: POST to $url');
 
-        final response = await http
+        final response = await _httpClient
             .post(
               url,
               headers: {
@@ -255,32 +279,27 @@ BERIKAN KELUARAN HANYA DALAM FORMAT JSON BERSIH (Strict JSON format tanpa markdo
             }
           }
         } else {
-          lastError = 'Gemini status ${response.statusCode}: ${response.body}';
+          hadFailure = true;
           AppLogger().debug('Agrinova', 'PestScannerService[GeminiVision]: Model $model status ${response.statusCode}, trying next model...');
           await Future.delayed(const Duration(milliseconds: 800));
         }
       } catch (e) {
-        lastError = e;
+        hadFailure = true;
         AppLogger().debug('Agrinova', 'PestScannerService[GeminiVision]: Exception on model $model: $e');
         await Future.delayed(const Duration(milliseconds: 800));
       }
     }
 
-    throw Exception('Gagal melakukan analisis Gemini Vision: ${lastError ?? "Server sibuk"}');
+    throw Exception(
+      hadFailure
+          ? 'Gagal melakukan analisis Gemini Vision. Server sedang sibuk, silakan coba lagi.'
+          : 'Tidak ada hasil analisis dari server AI.',
+    );
   }
 
   double _asDouble(dynamic value) {
     if (value is num) return value.toDouble();
     return double.tryParse(value?.toString() ?? '') ?? 0.0;
-  }
-
-  String _getMimeType(String path) {
-    final lower = path.toLowerCase();
-    if (lower.endsWith('.png')) return 'image/png';
-    if (lower.endsWith('.webp')) return 'image/webp';
-    if (lower.endsWith('.heic')) return 'image/heic';
-    if (lower.endsWith('.heif')) return 'image/heif';
-    return 'image/jpeg';
   }
 
   Exception _handleError(http.Response response) {

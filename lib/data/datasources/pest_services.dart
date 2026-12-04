@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:agrinova/core/services/app_logger.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 
 class PestService {
   SupabaseClient get _supabase {
@@ -23,7 +24,8 @@ class PestService {
       var dbQuery = _supabase.from('hama').select();
 
       if (query != null && query.isNotEmpty) {
-        dbQuery = dbQuery.ilike('nama', '%$query%');
+        final escaped = SecurityValidators.escapePostgrestLike(query.trim());
+        dbQuery = dbQuery.ilike('nama', '%$escaped%');
       }
 
       final response =
@@ -131,15 +133,15 @@ class PestService {
       }
 
       final length = await file.length();
-      if (length > 10 * 1024 * 1024) {
+      if (length > SecurityValidators.defaultMaxImageBytes) {
         throw Exception('Ukuran file terlalu besar (maksimal 10MB).');
       }
 
-      final extension = filePath.split('.').last.toLowerCase();
-      const allowedExtensions = ['jpg', 'jpeg', 'png', 'webp'];
-      if (!allowedExtensions.contains(extension)) {
-        throw Exception('Format file tidak didukung. Harap unggah gambar JPG, PNG, atau WEBP.');
-      }
+      final bytes = await file.readAsBytes();
+      final verifiedMime = SecurityValidators.validateImageBytes(bytes);
+      final extension = verifiedMime == 'image/png'
+          ? 'png'
+          : (verifiedMime == 'image/webp' ? 'webp' : 'jpg');
       final fileName = '${DateTime.now().millisecondsSinceEpoch}.$extension';
       final userId = _supabase.auth.currentUser?.id;
       if (userId == null) {
@@ -147,7 +149,10 @@ class PestService {
       }
       final path = 'history/$userId/$fileName';
 
-      await _supabase.storage.from('images').upload(path, file);
+      await _supabase.storage
+          .from('images')
+          .upload(path, file)
+          .timeout(const Duration(seconds: 25));
 
       final String publicUrl =
           _supabase.storage.from('images').getPublicUrl(path);

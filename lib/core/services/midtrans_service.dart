@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:agrinova/core/services/app_logger.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 
 enum PaymentStatus {
   success,
@@ -52,7 +53,7 @@ class MidtransService {
           'paymentMethod': paymentMethod,
           if (productId != null) 'productId': productId,
         },
-      );
+      ).timeout(const Duration(seconds: 20));
 
       if (response.status == 200 && response.data != null) {
         final data = response.data is Map<String, dynamic>
@@ -96,12 +97,20 @@ class MidtransService {
   /// Membuka link pembayaran Snap di Web Browser eksternal
   Future<bool> openPaymentUrl(String url) async {
     try {
+      if (!SecurityValidators.isSafeExternalUrl(
+        url,
+        httpsOnly: true,
+        allowedHosts: const {'app.midtrans.com', 'app.sandbox.midtrans.com'},
+      )) {
+        AppLogger().warning('MidtransService', 'Blocked unsafe payment URL');
+        return false;
+      }
       final uri = Uri.parse(url);
       if (await canLaunchUrl(uri)) {
         return await launchUrl(uri, mode: LaunchMode.externalApplication);
       }
     } catch (e) {
-      AppLogger().debug('Agrinova', '[MidtransService] Gagal membuka URL pembayaran: $e');
+      AppLogger().warning('MidtransService', 'Gagal membuka URL pembayaran', e);
     }
     return false;
   }

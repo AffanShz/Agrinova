@@ -1,18 +1,29 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:agrinova/core/constants/env_config.dart';
+import 'package:agrinova/core/services/pinned_http_client.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 
 class LocationService {
+  final http.Client _httpClient;
+
+  LocationService({http.Client? httpClient})
+      : _httpClient = httpClient ??
+            PinnedHttpClient(hostPins: EnvConfig.parseSslCertPins());
+
   // Timeout for requests
   static const Duration _timeout = Duration(seconds: 10);
 
   Future<Map<String, String>> getDetailedLocation(
       double lat, double lon) async {
     try {
+      final safeLat = SecurityValidators.roundCoordinate(lat);
+      final safeLon = SecurityValidators.roundCoordinate(lon);
       final url = Uri.parse(
-          'https://nominatim.openstreetmap.org/reverse?format=json&lat=$lat&lon=$lon&addressdetails=1&accept-language=id');
+          'https://nominatim.openstreetmap.org/reverse?format=json&lat=$safeLat&lon=$safeLon&addressdetails=1&accept-language=id');
 
-      final response = await http.get(url, headers: {
+      final response = await _httpClient.get(url, headers: {
         'User-Agent': 'AgriNova/1.0',
       }).timeout(_timeout);
 
