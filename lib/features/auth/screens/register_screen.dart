@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide AuthState;
 import 'package:agrinova/logic/app_lifecycle/app_bloc.dart';
 import 'package:agrinova/core/constants/colors.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 import 'package:agrinova/data/repositories/auth_repository.dart';
 import 'package:agrinova/features/auth/bloc/auth_bloc.dart';
 
@@ -242,6 +243,8 @@ class _RegisterViewState extends State<_RegisterView> {
                       controller: _passwordController,
                       enabled: !isLoading,
                       obscureText: _obscurePassword,
+                      enableSuggestions: false,
+                      autocorrect: false,
                       textInputAction: TextInputAction.next,
                       decoration: _inputDecoration(
                         label: 'Password',
@@ -261,15 +264,7 @@ class _RegisterViewState extends State<_RegisterView> {
                                   ),
                         ),
                       ),
-                      validator: (value) {
-                        if (value == null || value.isEmpty) {
-                          return 'Password tidak boleh kosong';
-                        }
-                        if (value.length < 6) {
-                          return 'Password minimal 6 karakter';
-                        }
-                        return null;
-                      },
+                      validator: SecurityValidators.validatePassword,
                     ),
                     const SizedBox(height: 16),
 
@@ -278,6 +273,8 @@ class _RegisterViewState extends State<_RegisterView> {
                       controller: _confirmPasswordController,
                       enabled: !isLoading,
                       obscureText: _obscureConfirmPassword,
+                      enableSuggestions: false,
+                      autocorrect: false,
                       textInputAction: TextInputAction.done,
                       onFieldSubmitted: (_) => _onDaftarPressed(context),
                       decoration: _inputDecoration(

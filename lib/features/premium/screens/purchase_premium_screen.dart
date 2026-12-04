@@ -55,8 +55,6 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
       'duration': const Duration(days: 30),
       'amount': 29000,
       'productId': 'ANVB',
-      'paymentLink':
-          'https://app.sandbox.midtrans.com/payment-links/a0cab5bd-2006-421c-9cf2-90e09a0b7b75-SJRXo6eb',
     },
     {
       'title': 'Nova Pro',
@@ -69,8 +67,6 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
       'duration': const Duration(days: 30),
       'amount': 69000,
       'productId': 'ANVP',
-      'paymentLink':
-          'https://app.sandbox.midtrans.com/payment-links/a7abe86f-0df7-4995-9dd0-bdcc7cd3f06b-d0K4geoG',
     },
     {
       'title': 'Nova Ultimate/Bisnis',
@@ -83,8 +79,6 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
       'duration': const Duration(days: 30),
       'amount': 129000,
       'productId': 'ANVU',
-      'paymentLink':
-          'https://app.sandbox.midtrans.com/payment-links/e95a8179-a0b0-4a67-8f26-7b70eea85154-Zb6D3VKr',
     },
   ];
 
@@ -138,28 +132,28 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
     setState(() => _isProcessing = true);
 
     try {
-      String? paymentUrl = selectedPlan['paymentLink'] as String?;
-      String orderId = 'PM-${selectedPlan['productId']}-${DateTime.now().millisecondsSinceEpoch}';
-
-      try {
-        // Panggil edge function untuk mencatat transaksi dan mendapatkan URL Snap dinamis (Aman)
-        final result = await _midtransService.createTransaction(
-          planName: planTitle,
-          amount: amount,
-          productId: selectedPlan['productId'] as String?,
-        );
-        paymentUrl = result.redirectUrl;
-        orderId = result.orderId;
-      } catch (e) {
-        AppLogger().debug('Agrinova', 'createTransaction error, fallback to direct paymentLink: $e');
-        if (paymentUrl == null) rethrow;
-      }
+      // Wajib buat transaksi melalui Edge Function agar terikat ke user_id & order_id server
+      final result = await _midtransService.createTransaction(
+        planName: planTitle,
+        amount: amount,
+        productId: selectedPlan['productId'] as String?,
+      );
+      final paymentUrl = result.redirectUrl;
+      final orderId = result.orderId;
 
       if (!mounted) return;
       setState(() => _isProcessing = false);
 
       // Buka halaman pembayaran di browser eksternal
-      await _midtransService.openPaymentUrl(paymentUrl);
+      final launched = await _midtransService.openPaymentUrl(paymentUrl);
+      if (!launched && mounted) {
+        AppToast.show(
+          context,
+          message: 'Tidak dapat membuka halaman pembayaran. Silakan coba lagi.',
+          type: ToastType.error,
+        );
+        return;
+      }
 
       // Tampilkan sheet verifikasi status pembayaran
       if (mounted) {
@@ -170,11 +164,12 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
         );
       }
     } catch (e) {
+      AppLogger().warning('PurchasePremiumScreen', 'Payment creation failed', e);
       if (mounted) {
         setState(() => _isProcessing = false);
         AppToast.show(
           context,
-          message: 'Terjadi kendala saat memproses tagihan: $e',
+          message: 'Gagal memproses tagihan. Periksa koneksi Anda dan coba lagi.',
           type: ToastType.error,
         );
       }

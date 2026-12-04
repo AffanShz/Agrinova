@@ -161,7 +161,11 @@ class AppBloc extends Bloc<AppEvent, AppState> {
       // sudah tidak valid (sesi dicabut), server menolak -> AuthException.
       final refreshed = await Supabase.instance.client.auth.refreshSession();
       if (refreshed.session == null) {
-        AppLogger().debug('Agrinova', 'AppBloc: Session revoked, showing login screen.');
+        AppLogger().debug('Agrinova', 'AppBloc: Session revoked, clearing cache & showing login screen.');
+        try {
+          await Supabase.instance.client.auth.signOut(scope: SignOutScope.local);
+        } catch (_) {}
+        await _cacheService.clearAllCache();
         emit(AppLogin());
       } else {
         // Sync subscription dari database saat app aktif kembali
@@ -169,7 +173,11 @@ class AppBloc extends Bloc<AppEvent, AppState> {
       }
     } on AuthException catch (e) {
       // Refresh token ditolak server -> sesi dicabut / kedaluwarsa permanen
-      AppLogger().debug('Agrinova', 'AppBloc: Session revoked ($e), showing login screen.');
+      AppLogger().warning('AppBloc', 'Session revoked, clearing local cache', e);
+      try {
+        await Supabase.instance.client.auth.signOut(scope: SignOutScope.local);
+      } catch (_) {}
+      await _cacheService.clearAllCache();
       emit(AppLogin());
     } catch (e) {
       // Offline / jaringan gagal -> tetap di AppReady dan andalkan cache
