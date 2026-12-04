@@ -97,13 +97,6 @@ class NotificationService {
               AndroidFlutterLocalNotificationsPlugin>()
           ?.requestNotificationsPermission();
 
-      final platform =
-          _notificationsPlugin.resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>();
-
-      if (platform != null) {
-        await platform.requestExactAlarmsPermission();
-      }
     } catch (e) {
       AppLogger().debug('Agrinova', "Permission request failed: $e");
     }
@@ -224,7 +217,7 @@ class NotificationService {
             enableVibration: true,
           ),
         ),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
       );
