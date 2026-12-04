@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 import 'package:agrinova/core/constants/colors.dart';
 import 'package:agrinova/core/services/cache_service.dart';
+import 'package:agrinova/core/services/device_security_service.dart';
 import 'package:agrinova/core/services/midtrans_service.dart';
 import 'package:agrinova/widgets/app_toast.dart';
 import 'package:agrinova/core/services/app_logger.dart';
@@ -127,6 +129,20 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
         type: ToastType.warning,
       );
       return;
+    }
+
+    if (kReleaseMode) {
+      final integrity = await DeviceSecurityService().checkIntegrity();
+      if (integrity.isCompromised) {
+        if (!mounted) return;
+        AppToast.show(
+          context,
+          message:
+              'Transaksi diblokir demi keamanan: perangkat atau integritas aplikasi tidak memenuhi standar keamanan.',
+          type: ToastType.error,
+        );
+        return;
+      }
     }
 
     setState(() => _isProcessing = true);

@@ -14,6 +14,7 @@ import 'package:agrinova/core/services/secure_local_storage.dart';
 
 import 'package:agrinova/core/services/background_service.dart';
 import 'package:agrinova/core/services/connectivity_service.dart';
+import 'package:agrinova/core/services/device_security_service.dart';
 import 'package:agrinova/core/services/pinned_http_client.dart';
 
 // Datasources
@@ -52,6 +53,14 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   AppLogger.initCrashReporting();
   await EasyLocalization.ensureInitialized();
+
+  final integrityReport = await DeviceSecurityService().checkIntegrity();
+  if (integrityReport.isCompromised) {
+    AppLogger().warning(
+      'Security',
+      'Device integrity warning detected: ${integrityReport.threats.join(",")}',
+    );
+  }
 
   if (!EnvConfig.validateHttpsUrls()) {
     throw StateError(
