@@ -9,8 +9,8 @@ import 'package:agrinova/core/constants/colors.dart';
 import 'package:agrinova/features/calendar/bloc/calendar_bloc.dart';
 import 'package:agrinova/core/services/notification_service.dart';
 import 'package:agrinova/core/services/notification_scheduler.dart';
-import 'package:agrinova/widgets/custom_time_picker.dart';
 import 'package:agrinova/core/constants/monthly_activities.dart';
+import 'package:agrinova/features/calendar/widgets/add_schedule_sheet.dart';
 
 // ==========================================
 // 1. WIDGET PICKER JAM DENGAN TOMBOL
@@ -30,15 +30,6 @@ class CalendarScreen extends StatefulWidget {
 class _CalendarScreenState extends State<CalendarScreen> {
   final CalendarFormat _calendarFormat = CalendarFormat.month;
   bool _hasRescheduledNotifications = false;
-  final TextEditingController _nameController = TextEditingController();
-  final TextEditingController _noteController = TextEditingController();
-
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _noteController.dispose();
-    super.dispose();
-  }
 
   /// Reschedule notifications for all existing schedules
   Future<void> _rescheduleAllNotifications(
@@ -593,226 +584,22 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
   void _showScheduleDialog(BuildContext scaffoldContext,
       {required bool isEdit, Map<String, dynamic>? event}) {
-    _nameController.clear();
-    _noteController.clear();
-
-    TimeOfDay selectedTime = const TimeOfDay(hour: 7, minute: 0);
-
-    if (isEdit && event != null) {
-      _nameController.text = event['nama_tanaman'];
-      _noteController.text = event['catatan'] ?? '';
-      try {
-        DateTime dt = DateTime.parse(event['tanggal_tanam']);
-        selectedTime = TimeOfDay(hour: dt.hour, minute: dt.minute);
-      } catch (_) {}
+    final bloc = scaffoldContext.read<CalendarBloc>();
+    final blocState = bloc.state;
+    DateTime initialDate = DateTime.now();
+    if (blocState is CalendarLoaded) {
+      initialDate = blocState.selectedDate;
     }
 
-    showModalBottomSheet(
-      context: scaffoldContext,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setStateModal) {
-            return Container(
-              decoration: const BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.only(
-                  topLeft: Radius.circular(28),
-                  topRight: Radius.circular(28),
-                ),
-              ),
-              padding: EdgeInsets.only(
-                bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-                top: 24,
-                left: 24,
-                right: 24,
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: Colors.grey[300],
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    Text(
-                      isEdit
-                          ? 'calendar.edit_schedule'.tr()
-                          : 'calendar.add_schedule'.tr(),
-                      style: const TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.black87,
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    _buildModernInput(
-                      controller: _nameController,
-                      label: 'calendar.plant_name_label'.tr(),
-                      icon: Icons.eco_outlined,
-                      hint: 'calendar.plant_name_hint'.tr(),
-                    ),
-                    const SizedBox(height: 16),
-                    _buildModernInput(
-                      controller: _noteController,
-                      label: 'calendar.note_label'.tr(),
-                      icon: Icons.note_alt_outlined,
-                      hint: 'calendar.note_hint'.tr(),
-                    ),
-                    const SizedBox(height: 24),
-                    Text(
-                      "calendar.time_label".tr(),
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.black87,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Colors.grey[50],
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: Colors.grey[200]!),
-                      ),
-                      child: CustomTimePicker(
-                        initialTime: selectedTime,
-                        onTimeChanged: (newTime) {
-                          selectedTime = newTime;
-                          setStateModal(() {});
-                        },
-                      ),
-                    ),
-                    const SizedBox(height: 32),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextButton(
-                            onPressed: () => Navigator.pop(context),
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                              foregroundColor: Colors.grey[600],
-                            ),
-                            child: Text('common.cancel'.tr(),
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.bold)),
-                          ),
-                        ),
-                        const SizedBox(width: 16),
-                        Expanded(
-                          flex: 2,
-                          child: ElevatedButton(
-                            onPressed: () async {
-                              if (_nameController.text.trim().isEmpty) {
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text('${'calendar.plant_name_label'.tr()} tidak boleh kosong'),
-                                    backgroundColor: Colors.red,
-                                  ),
-                                );
-                                return;
-                              }
-                                // Get selected date from BLoC state
-                                final blocState =
-                                    scaffoldContext.read<CalendarBloc>().state;
-                                DateTime selectedDate = DateTime.now();
-                                if (blocState is CalendarLoaded) {
-                                  selectedDate = blocState.selectedDate;
-                                }
-
-                                final DateTime finalDateTime = DateTime(
-                                  selectedDate.year,
-                                  selectedDate.month,
-                                  selectedDate.day,
-                                  selectedTime.hour,
-                                  selectedTime.minute,
-                                );
-
-                                if (isEdit && event != null) {
-                                  int scheduleId = event['id'];
-
-                                  // Update via BLoC
-                                  scaffoldContext.read<CalendarBloc>().add(
-                                        UpdateSchedule(
-                                          id: scheduleId,
-                                          namaTanaman: _nameController.text,
-                                          tanggalTanam: finalDateTime,
-                                          catatan: _noteController.text,
-                                        ),
-                                      );
-
-                                  // Cancel old notifications
-                                  final notif = NotificationService();
-                                  await notif
-                                      .cancelNotification(100000 + scheduleId * 10 + 0);
-                                  await notif
-                                      .cancelNotification(100000 + scheduleId * 10 + 1);
-                                  await notif
-                                      .cancelNotification(100000 + scheduleId * 10 + 2);
-
-                                  // Schedule new notifications
-                                  await _scheduleNotifications(
-                                    scheduleId,
-                                    _nameController.text,
-                                    finalDateTime,
-                                    selectedTime,
-                                  );
-                                } else {
-                                  // Add via BLoC
-                                  scaffoldContext.read<CalendarBloc>().add(
-                                        AddSchedule(
-                                          namaTanaman: _nameController.text,
-                                          tanggalTanam: finalDateTime,
-                                          catatan: _noteController.text,
-                                        ),
-                                      );
-
-                                  // Note: For new schedules, we'd need the ID from bloc
-                                  // For now, notifications for new items need manual handling
-                                }
-
-                                if (!context.mounted) return;
-                                Navigator.pop(context);
-                            },
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.primaryGreen,
-                              foregroundColor: Colors.white,
-                              elevation: 0,
-                              padding: const EdgeInsets.symmetric(vertical: 16),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                            ),
-                            child: Text(
-                              'calendar.save_schedule'.tr(),
-                              style: const TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
+    AddScheduleSheet.show(
+      scaffoldContext,
+      calendarBloc: bloc,
+      isEdit: isEdit,
+      event: event,
+      initialDate: initialDate,
     );
   }
+
 
   Future<void> _scheduleNotifications(
     int scheduleId,
@@ -881,36 +668,5 @@ class _CalendarScreenState extends State<CalendarScreen> {
       debugPrint('❌ Error scheduling notifications: $e');
       // Don't rethrow - we don't want notification failures to crash the app
     }
-  }
-
-  Widget _buildModernInput({
-    required TextEditingController controller,
-    required String label,
-    required IconData icon,
-    required String hint,
-  }) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.grey[50],
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.transparent),
-      ),
-      child: TextField(
-        controller: controller,
-        decoration: InputDecoration(
-          labelText: label,
-          hintText: hint,
-          prefixIcon: Icon(icon, color: AppColors.primaryGreen),
-          border: OutlineInputBorder(
-            borderRadius: BorderRadius.circular(16),
-            borderSide: BorderSide.none,
-          ),
-          filled: true,
-          fillColor: Colors.transparent,
-          contentPadding:
-              const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-        ),
-      ),
-    );
   }
 }
