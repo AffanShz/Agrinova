@@ -25,9 +25,11 @@ dependencies:
   cached_network_image: ^3.4.1
 
   table_calendar: ^3.1.2
-  workmanager: ^0.7.0
+  workmanager: ^0.9.2
   flutter_secure_storage: ^10.0.0
   image_picker: ^1.1.0
+  image: ^4.5.4
+  onnxruntime: ^1.4.1
   url_launcher: ^6.2.0
   easy_localization: ^3.0.8
   shimmer: ^3.0.0
@@ -42,6 +44,10 @@ dev_dependencies:
   flutter_launcher_icons: ^0.13.1
   flutter_lints: ^3.0.0
 
+dependency_overrides:
+  workmanager_platform_interface: 0.9.3
+  workmanager_android: 0.9.2
+
 flutter_launcher_icons:
   android: "launcher_icon"
   ios: true
@@ -51,6 +57,7 @@ flutter:
   uses-material-design: true
   assets:
     - katalog_obat_tanaman.json
+    - assets/models/
     - assets/images/
     - assets/translations/
 

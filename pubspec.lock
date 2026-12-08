@@ -534,7 +534,7 @@ packages:
     source: hosted
     version: "4.1.2"
   image:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: image
       sha256: f9881ff4998044947ec38d098bc7c8316ae1186fa786eddffdb867b9bc94dfce
@@ -749,6 +749,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.0"
+  onnxruntime:
+    dependency: "direct main"
+    description:
+      name: onnxruntime
+      sha256: e77ec05acafc135cc5fe7bcdf11b101b39f06513c9d5e9fa02cb1929f6bac72a
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.4.1"
   package_config:
     dependency: transitive
     description:
@@ -1302,10 +1310,34 @@ packages:
     dependency: "direct main"
     description:
       name: workmanager
-      sha256: "746a50c535af15b6dc225abbd9b52ab272bcd292c535a104c54b5bc02609c38a"
+      sha256: "38abb750f48da09fc2d1c4fb6cc3f2c4f59f3a03545f4712a8016360d4f4848a"
       url: "https://pub.dev"
     source: hosted
-    version: "0.7.0"
+    version: "0.9.2"
+  workmanager_android:
+    dependency: "direct overridden"
+    description:
+      name: workmanager_android
+      sha256: "7be970ef9ade7af816a63c597495e634bd3df74a6d6a2aa13083e8f529b2c673"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.9.2"
+  workmanager_apple:
+    dependency: transitive
+    description:
+      name: workmanager_apple
+      sha256: b02e6289839dc3e85457fac3f5e7221e75b208de98b292f8fbd539244fdf2a81
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.9.4"
+  workmanager_platform_interface:
+    dependency: "direct overridden"
+    description:
+      name: workmanager_platform_interface
+      sha256: "5ccae1606b0973111bd9cec94e4092030c39ca4be98054f1da110ae9e9cfe957"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.9.3"
   xdg_directories:
     dependency: transitive
     description:

@@ -72,7 +72,6 @@ class BackgroundService {
       constraints: Constraints(
         networkType: NetworkType.connected, // Only run when connected
       ),
-      existingWorkPolicy: ExistingWorkPolicy.keep,
     );
 
     AppLogger().debug('Agrinova', "✅ Background Service Initialized");
