@@ -10,9 +10,10 @@ class ChatbotService {
   final List<Map<String, dynamic>> _history = [];
 
   static const List<String> _candidateModels = [
-    'gemini-3.5-flash',
     'gemini-3.6-flash',
-    'gemini-2.5-flash',
+    'gemini-3.5-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-3.8-flash',
   ];
 
   static const String _apiBase =
@@ -129,8 +130,10 @@ class ChatbotService {
 
         if (response.statusCode != 200) {
           final body = await response.stream.bytesToString();
-          lastError = 'Gemini API error (${response.statusCode} - $model): $body';
-          debugPrint('ChatbotService: Model $model returned status ${response.statusCode}. Trying next fallback model...');
+          lastError =
+              'Gemini API error (${response.statusCode} - $model): $body';
+          debugPrint(
+              'ChatbotService: Model $model returned status ${response.statusCode}. Trying next fallback model...');
           client.close();
           await Future.delayed(const Duration(milliseconds: 800));
           continue;
@@ -161,7 +164,6 @@ class ChatbotService {
           }
         }
 
-
         if (accumulatedText.isNotEmpty) {
           _history.add({
             'role': 'model',
@@ -188,4 +190,3 @@ class ChatbotService {
 
   bool get isReady => _history.isNotEmpty;
 }
-

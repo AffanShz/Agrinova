@@ -70,7 +70,7 @@ Aplikasi mobile pintar untuk membantu petani Indonesia dengan informasi cuaca re
 
 ### 🤖 Chatbot Asisten Tani (Gemini AI)
 
-- **Streaming Jawaban**: Respons real-time token-per-token via Google Gemini (`gemini-2.5-flash`).
+- **Streaming Jawaban**: Respons real-time token-per-token via Google Gemini (`gemini-3.8-flash`).
 - **Context-Aware**: Menyuntikkan konteks cuaca terkini & daftar hama aktif ke prompt agar jawaban relevan.
 - **Domain-Locked**: System prompt membatasi topik hanya seputar pertanian.
 - **Prompt-Injection Guard**: Sanitasi input (batas 500 karakter + blokir pola berbahaya seperti "ignore previous", "jailbreak", dll).
@@ -109,7 +109,7 @@ Aplikasi ini dibangun dengan **Clean Architecture** dan **BLoC Pattern** untuk s
 | **Backend**            | Supabase (PostgreSQL, Auth, Storage)             |
 | **Weather API**        | OpenWeatherMap                                   |
 | **Disease Detection**  | Multi-model via HuggingFace — Tomat (cloud URL), Padi & Teh (multipart), Auto-detect |
-| **Conversational AI**  | Google Gemini (`gemini-2.5-flash`, streaming SSE) |
+| **Conversational AI**  | Google Gemini (`gemini-3.8-flash`, streaming SSE) |
 | **Local Storage**      | Hive (NoSQL Database) with AES-256 Encryption    |
 | **Secure Storage**     | Flutter Secure Storage (Keystore/Keychain)       |
 | **Background Service** | Workmanager & Android Alarm Manager              |
