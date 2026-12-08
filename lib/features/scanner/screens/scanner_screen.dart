@@ -110,6 +110,63 @@ class ScannerView extends StatelessWidget {
     );
   }
 
+  /// Bottom sheet untuk memilih sumber gambar saat scan lokal ONNX.
+  void _showLocalSourcePicker(
+    BuildContext context,
+    ValueChanged<ImageSource> onPicked,
+  ) {
+    showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const SizedBox(height: 12),
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 8),
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: Text(
+                  'Scan Lokal (ONNX) — Pilih Sumber',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.camera_alt, color: Color(0xFF5D4037)),
+                title: const Text('Gunakan Kamera'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  onPicked(ImageSource.camera);
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined,
+                    color: Color(0xFF5D4037)),
+                title: const Text('Pilih dari Galeri'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  onPicked(ImageSource.gallery);
+                },
+              ),
+              const SizedBox(height: 8),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -117,7 +174,8 @@ class ScannerView extends StatelessWidget {
       appBar: AppBar(
         title: const Text(
           'Deteksi Penyakit Tanaman',
-          style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1A1A1A)),
+          style:
+              TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1A1A1A)),
         ),
         centerTitle: true,
         backgroundColor: Colors.white,
@@ -216,7 +274,8 @@ class ScannerView extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                 decoration: BoxDecoration(
                   color: const Color(0xFFF1F8E9),
                   borderRadius: BorderRadius.circular(12),
@@ -288,7 +347,7 @@ class ScannerView extends StatelessWidget {
                       width: 90,
                       height: 90,
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha:0.15),
+                        color: Colors.white.withValues(alpha: 0.15),
                         shape: BoxShape.circle,
                       ),
                       child: const Icon(Icons.camera_enhance_outlined,
@@ -314,7 +373,7 @@ class ScannerView extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(
                           horizontal: 16, vertical: 8),
                       decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha:0.2),
+                        color: Colors.white.withValues(alpha: 0.2),
                         borderRadius: BorderRadius.circular(20),
                       ),
                       child: const Row(
@@ -412,6 +471,29 @@ class ScannerView extends StatelessWidget {
               ),
             ),
           ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => _showLocalSourcePicker(
+                context,
+                (source) =>
+                    context.read<ScannerBloc>().add(ScanWithLocalOnnx(source)),
+              ),
+              icon: const Icon(Icons.offline_bolt_outlined, size: 22),
+              label: const Text(
+                'Scan Lokal (tanpa internet)',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF5D4037),
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                side: const BorderSide(color: Color(0xFF5D4037), width: 1.5),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+          ),
           const SizedBox(height: 16),
 
           // History shortcut
@@ -431,7 +513,7 @@ class ScannerView extends StatelessWidget {
         state.label.toLowerCase().contains('healthy');
     final statusColor =
         isHealthy ? const Color(0xFF2E7D32) : const Color(0xFFB71C1C);
-    final statusBgColor = statusColor.withValues(alpha:0.08);
+    final statusBgColor = statusColor.withValues(alpha: 0.08);
 
     final disease = state.pestData;
 
@@ -464,7 +546,7 @@ class ScannerView extends StatelessWidget {
               borderRadius: BorderRadius.circular(20),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha:0.06),
+                  color: Colors.black.withValues(alpha: 0.06),
                   blurRadius: 16,
                   offset: const Offset(0, 4),
                 ),
@@ -590,14 +672,16 @@ class ScannerView extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: AppColors.primaryGreen.withValues(alpha: 0.1),
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.primaryGreen.withValues(alpha: 0.15)),
+                  border: Border.all(
+                      color: AppColors.primaryGreen.withValues(alpha: 0.15)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Row(
                       children: [
-                        Icon(Icons.medication_liquid, color: AppColors.primaryGreen),
+                        Icon(Icons.medication_liquid,
+                            color: AppColors.primaryGreen),
                         SizedBox(width: 8),
                         Text(
                           'Saran Pengobatan',
@@ -611,8 +695,8 @@ class ScannerView extends StatelessWidget {
                     const SizedBox(height: 12),
                     Text(
                       disease['obat'],
-                      style:
-                          const TextStyle(color: AppColors.primaryGreen, height: 1.5),
+                      style: const TextStyle(
+                          color: AppColors.primaryGreen, height: 1.5),
                     ),
                   ],
                 ),
@@ -671,7 +755,8 @@ class ScannerView extends StatelessWidget {
                   final category = drug['kategori'] ?? '-';
                   String imageUrl = drug['gambar_url'] ?? '';
                   if (imageUrl.isEmpty) {
-                    imageUrl = 'https://images.unsplash.com/photo-1501004318641-b39e6451bec6?auto=format&fit=crop&q=80&w=400';
+                    imageUrl =
+                        'https://images.unsplash.com/photo-1501004318641-b39e6451bec6?auto=format&fit=crop&q=80&w=400';
                   }
 
                   return GestureDetector(
@@ -692,7 +777,7 @@ class ScannerView extends StatelessWidget {
                         border: Border.all(color: Colors.grey.shade200),
                         boxShadow: [
                           BoxShadow(
-                            color: Colors.black.withValues(alpha:0.04),
+                            color: Colors.black.withValues(alpha: 0.04),
                             blurRadius: 8,
                             offset: const Offset(0, 4),
                           ),
@@ -896,7 +981,7 @@ class _PlantTypeSelector extends StatelessWidget {
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha:0.05),
+            color: Colors.black.withValues(alpha: 0.05),
             blurRadius: 10,
             offset: const Offset(0, 2),
           ),

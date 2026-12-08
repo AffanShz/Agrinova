@@ -26,6 +26,16 @@ class ScanWithAutoDetect extends ScannerEvent {
   List<Object?> get props => [source];
 }
 
+/// Alur LOKAL (ONNX): ambil gambar lalu jalankan model ONNX on-device,
+/// tanpa koneksi internet. Saat ini hanya mendukung Tomat.
+class ScanWithLocalOnnx extends ScannerEvent {
+  final ImageSource source;
+  ScanWithLocalOnnx(this.source);
+
+  @override
+  List<Object?> get props => [source];
+}
+
 class ResetScanner extends ScannerEvent {}
 
 class SetPlantType extends ScannerEvent {
