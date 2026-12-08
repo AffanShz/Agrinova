@@ -40,7 +40,8 @@ class _MainScreenState extends State<MainScreen> {
     });
   }
 
-  Widget _buildNavItem(int index, IconData icon, IconData activeIcon, String label) {
+  Widget _buildNavItem(
+      int index, IconData icon, IconData activeIcon, String label) {
     final isSelected = _selectedIndex == index;
     return Expanded(
       child: InkWell(
@@ -56,7 +57,8 @@ class _MainScreenState extends State<MainScreen> {
               AnimatedContainer(
                 duration: const Duration(milliseconds: 200),
                 curve: Curves.easeOutQuart,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
                 decoration: BoxDecoration(
                   color: isSelected
                       ? AppColors.primaryGreen.withValues(alpha: 0.10)
@@ -83,7 +85,11 @@ class _MainScreenState extends State<MainScreen> {
                   fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
                   color: isSelected ? AppColors.primaryGreen : Colors.grey,
                 ),
-                child: Text(label),
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  maxLines: 1,
+                ),
               ),
             ],
           ),
@@ -143,19 +149,29 @@ class _MainScreenState extends State<MainScreen> {
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.centerDocked,
       bottomNavigationBar: BottomAppBar(
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        height: 70,
+        padding: EdgeInsets.zero,
+        height: null,
         shape: const CircularNotchedRectangle(),
         notchMargin: 8,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
-          children: [
-            _buildNavItem(0, Icons.home_outlined, Icons.home, 'home.nav_home'.tr()),
-            _buildNavItem(1, Icons.calendar_today_outlined, Icons.calendar_today, 'home.nav_calendar'.tr()),
-            const SizedBox(width: 48), // Space for FAB
-            _buildNavItem(2, Icons.lightbulb_outline, Icons.lightbulb, 'home.nav_tips'.tr()),
-            _buildNavItem(3, Icons.settings_outlined, Icons.settings, 'home.nav_settings'.tr()),
-          ],
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 60,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceAround,
+              children: [
+                _buildNavItem(
+                    0, Icons.home_outlined, Icons.home, 'home.nav_home'.tr()),
+                _buildNavItem(1, Icons.calendar_today_outlined,
+                    Icons.calendar_today, 'home.nav_calendar'.tr()),
+                const SizedBox(width: 48),
+                _buildNavItem(2, Icons.lightbulb_outline, Icons.lightbulb,
+                    'home.nav_tips'.tr()),
+                _buildNavItem(3, Icons.settings_outlined, Icons.settings,
+                    'home.nav_settings'.tr()),
+              ],
+            ),
+          ),
         ),
       ),
     );
