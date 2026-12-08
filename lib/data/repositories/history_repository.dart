@@ -1,9 +1,9 @@
 import 'dart:convert';
-import 'package:flutter/foundation.dart';
 import 'package:agrinova/data/models/prediction_history.dart';
 import 'package:agrinova/data/datasources/pest_services.dart';
 import 'package:agrinova/core/services/cache_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 class HistoryRepository {
   final PestService _pestService;
@@ -30,7 +30,7 @@ class HistoryRepository {
       await _saveToCache(items);
       return items;
     } catch (e) {
-      debugPrint('HistoryRepository: Supabase failed, trying cache... $e');
+      AppLogger().debug('Agrinova', 'HistoryRepository: Supabase failed, trying cache... $e');
       return _loadFromCache();
     }
   }
@@ -59,7 +59,7 @@ class HistoryRepository {
       final encoded = jsonEncode(items.map((e) => e.toMap()).toList());
       await _cacheService.saveRawData(_cacheKey, encoded);
     } catch (e) {
-      debugPrint('HistoryRepository: Failed to save cache: $e');
+      AppLogger().debug('Agrinova', 'HistoryRepository: Failed to save cache: $e');
     }
   }
 
@@ -70,7 +70,7 @@ class HistoryRepository {
       final list = jsonDecode(raw) as List;
       return list.map((e) => PredictionHistory.fromMap(Map<String, dynamic>.from(e))).toList();
     } catch (e) {
-      debugPrint('HistoryRepository: Cache parse error: $e');
+      AppLogger().debug('Agrinova', 'HistoryRepository: Cache parse error: $e');
       return [];
     }
   }

@@ -192,6 +192,8 @@ class _LoginViewState extends State<_LoginView> {
                     TextFormField(
                       controller: _passwordController,
                       obscureText: _obscurePassword,
+                      enableSuggestions: false,
+                      autocorrect: false,
                       textInputAction: TextInputAction.done,
                       enabled: !isLoading,
                       onFieldSubmitted: (_) => _submit(context),

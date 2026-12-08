@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 /// Service pengelola Jadwal Tanam dengan arsitektur Offline-First + Cloud Sync.
 ///
@@ -94,7 +94,7 @@ class PlantingScheduleService {
       return _sortSchedules(local);
     } catch (e) {
       // Fallback penuh ke lokal saat cloud error
-      debugPrint('PlantingScheduleService: fetch error, fallback lokal: $e');
+      AppLogger().debug('Agrinova', 'PlantingScheduleService: fetch error, fallback lokal: $e');
       return _sortSchedules(_readLocalSchedules());
     }
   }
@@ -182,7 +182,7 @@ class PlantingScheduleService {
         );
         cloudId = cloudRow;
       } catch (e) {
-        debugPrint('PlantingScheduleService: cloud insert gagal, offline queue: $e');
+        AppLogger().debug('Agrinova', 'PlantingScheduleService: cloud insert gagal, offline queue: $e');
       }
     }
 
@@ -270,7 +270,7 @@ class PlantingScheduleService {
           }
         }
       } catch (e) {
-        debugPrint('PlantingScheduleService: cloud update gagal: $e');
+        AppLogger().debug('Agrinova', 'PlantingScheduleService: cloud update gagal: $e');
       }
     }
 
@@ -299,9 +299,9 @@ class PlantingScheduleService {
             .eq('user_id', _userId!)
             .timeout(_timeout);
       } on SocketException catch (e) {
-        debugPrint('PlantingScheduleService: cloud delete offline: $e');
+        AppLogger().debug('Agrinova', 'PlantingScheduleService: cloud delete offline: $e');
       } catch (e) {
-        debugPrint('PlantingScheduleService: cloud delete error: $e');
+        AppLogger().debug('Agrinova', 'PlantingScheduleService: cloud delete error: $e');
       }
     }
 
@@ -337,12 +337,12 @@ class PlantingScheduleService {
           }
         }
       } catch (e) {
-        debugPrint('PlantingScheduleService: syncPending item gagal: $e');
+        AppLogger().debug('Agrinova', 'PlantingScheduleService: syncPending item gagal: $e');
       }
     }
 
     if (pushed > 0) {
-      debugPrint('PlantingScheduleService: $pushed jadwal tersinkron ke cloud');
+      AppLogger().debug('Agrinova', 'PlantingScheduleService: $pushed jadwal tersinkron ke cloud');
     }
     return pushed;
   }

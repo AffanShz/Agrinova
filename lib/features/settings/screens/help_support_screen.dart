@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:agrinova/core/constants/colors.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -34,10 +35,11 @@ class HelpSupportScreen extends StatelessWidget {
         }
       }
     } catch (e) {
+      AppLogger().warning('HelpSupportScreen', 'Failed to launch email client', e);
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('${'common.error_prefix'.tr()}$e'),
+            content: Text('help.email_error'.tr()),
             backgroundColor: Colors.red,
           ),
         );

@@ -97,13 +97,6 @@ class NotificationService {
               AndroidFlutterLocalNotificationsPlugin>()
           ?.requestNotificationsPermission();
 
-      final platform =
-          _notificationsPlugin.resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>();
-
-      if (platform != null) {
-        await platform.requestExactAlarmsPermission();
-      }
     } catch (e) {
       AppLogger().debug('Agrinova', "Permission request failed: $e");
     }
@@ -125,10 +118,18 @@ class NotificationService {
         priority: Priority.high,
         ticker: 'Peringatan',
         color: Color(0xFFD32F2F),
+        visibility: NotificationVisibility.private,
       );
 
-      const NotificationDetails platformDetails =
-          NotificationDetails(android: androidDetails);
+      const DarwinNotificationDetails iosDetails = DarwinNotificationDetails(
+        presentAlert: true,
+        presentSound: true,
+      );
+
+      const NotificationDetails platformDetails = NotificationDetails(
+        android: androidDetails,
+        iOS: iosDetails,
+      );
 
       await _notificationsPlugin.show(
         id,
@@ -222,9 +223,14 @@ class NotificationService {
             icon: '@mipmap/launcher_icon',
             playSound: true,
             enableVibration: true,
+            visibility: NotificationVisibility.private,
+          ),
+          iOS: DarwinNotificationDetails(
+            presentAlert: true,
+            presentSound: true,
           ),
         ),
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
       );

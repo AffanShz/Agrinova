@@ -1,6 +1,6 @@
-import 'package:flutter/foundation.dart';
 import 'package:agrinova/data/datasources/tips_services.dart';
 import 'package:agrinova/core/services/cache_service.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 /// Repository untuk mengelola data Tips Pertanian
 /// Abstraksi antara BLoC dan datasource (API/Cache)
@@ -85,7 +85,7 @@ class TipsRepository {
     if (!forceRefresh) {
       cachedData = _cacheService.getCachedTips();
       if (cachedData != null && cachedData.isNotEmpty) {
-        debugPrint(
+        AppLogger().debug('Agrinova', 
             'TipsRepository: Loaded ${cachedData.length} tips from cache');
 
         // Jika offline mode, langsung return cache
@@ -102,10 +102,10 @@ class TipsRepository {
       // Save ke cache
       await _cacheService.saveTipsData(tips);
 
-      debugPrint('TipsRepository: Fetched ${tips.length} tips from API');
+      AppLogger().debug('Agrinova', 'TipsRepository: Fetched ${tips.length} tips from API');
       return tips;
     } catch (e) {
-      debugPrint('TipsRepository: API error - $e');
+      AppLogger().debug('Agrinova', 'TipsRepository: API error - $e');
 
       // Fallback ke cache jika API gagal
       if (cachedData != null && cachedData.isNotEmpty) {
@@ -113,7 +113,7 @@ class TipsRepository {
       }
 
       // Fallback terakhir: gunakan dummy data lokal
-      debugPrint(
+      AppLogger().debug('Agrinova', 
           'TipsRepository: Using ${_dummyTips.length} dummy tips as fallback');
       return _dummyTips;
     }

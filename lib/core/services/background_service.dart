@@ -25,14 +25,26 @@ void callbackDispatcher() {
         await CacheService.init();
         await NotificationService().init();
 
-        // Get current position directly
-        final position = await Geolocator.getCurrentPosition(
-          desiredAccuracy: LocationAccuracy.high,
-        );
+        // Prefer fresh cached coordinates (24h TTL) to minimize background GPS polling
+        final cachedCoords = CacheService().getCachedCoordinates();
+        double lat;
+        double lon;
+        if (cachedCoords != null &&
+            cachedCoords['latitude'] != null &&
+            cachedCoords['longitude'] != null) {
+          lat = cachedCoords['latitude']!;
+          lon = cachedCoords['longitude']!;
+        } else {
+          final position = await Geolocator.getCurrentPosition(
+            desiredAccuracy: LocationAccuracy.low,
+          );
+          lat = position.latitude;
+          lon = position.longitude;
+        }
 
         final weatherService = WeatherService();
         final weatherData = await weatherService.fetchCurrentWeather(
-            lat: position.latitude, lon: position.longitude);
+            lat: lat, lon: lon);
 
         final scheduler = NotificationScheduler();
 

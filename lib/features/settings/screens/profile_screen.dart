@@ -1,10 +1,12 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:agrinova/core/constants/colors.dart';
 import 'package:agrinova/core/services/cache_service.dart';
 import 'package:agrinova/core/services/app_logger.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -30,15 +32,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   Future<void> _loadProfile() async {
     try {
-      AppLogger().debug('Agrinova', "ProfileScreen: Loading profile data...");
       final profile = _cacheService.getUserProfile();
       setState(() {
         _nameController.text = profile['name'] ?? '';
         _imagePath = profile['imagePath'];
       });
-      AppLogger().debug('Agrinova', "ProfileScreen: Data loaded: name=${_nameController.text}, path=$_imagePath");
     } catch (e) {
-      AppLogger().debug('Agrinova', "ProfileScreen Error loading: $e");
+      AppLogger().warning('ProfileScreen', 'Error loading profile', e);
     }
   }
 
@@ -52,26 +52,50 @@ class _ProfileScreenState extends State<ProfileScreen> {
       );
 
       if (image != null) {
+        final bytes = await image.readAsBytes();
+        final verifiedMime = SecurityValidators.validateImageBytes(bytes);
+        final ext = verifiedMime == 'image/png'
+            ? 'png'
+            : (verifiedMime == 'image/webp' ? 'webp' : 'jpg');
+        final docsDir = await getApplicationDocumentsDirectory();
+        final avatarFile = File('${docsDir.path}/user_avatar.$ext');
+        await avatarFile.writeAsBytes(bytes, flush: true);
+
         setState(() {
-          _imagePath = image.path;
+          _imagePath = avatarFile.path;
         });
       }
     } catch (e) {
+      AppLogger().warning('ProfileScreen', 'Error picking avatar image', e);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${'profile.image_error'.tr()}$e')),
+        SnackBar(content: Text('profile.image_error'.tr())),
       );
     }
   }
 
   Future<void> _saveProfile() async {
+    final safeName = SecurityValidators.sanitizeUserText(
+      _nameController.text,
+      maxLength: 80,
+    );
+    if (safeName.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('profile.name_hint'.tr()),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
     setState(() {
       _isLoading = true;
     });
 
     try {
       await _cacheService.saveUserProfile(
-        name: _nameController.text,
+        name: safeName,
         imagePath: _imagePath,
       );
 
@@ -85,10 +109,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
         Navigator.pop(context, true);
       }
     } catch (e) {
+      AppLogger().warning('ProfileScreen', 'Error saving profile', e);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('${'profile.save_error'.tr()}$e'),
+            content: Text('profile.save_error'.tr()),
             backgroundColor: Colors.red,
           ),
         );
@@ -182,6 +207,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const SizedBox(height: 32),
             TextField(
               controller: _nameController,
+              maxLength: 80,
               decoration: InputDecoration(
                 labelText: 'profile.name_label'.tr(),
                 hintText: 'profile.name_hint'.tr(),

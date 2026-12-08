@@ -14,6 +14,8 @@ import 'package:agrinova/core/services/secure_local_storage.dart';
 
 import 'package:agrinova/core/services/background_service.dart';
 import 'package:agrinova/core/services/connectivity_service.dart';
+import 'package:agrinova/core/services/device_security_service.dart';
+import 'package:agrinova/core/services/pinned_http_client.dart';
 
 // Datasources
 import 'package:agrinova/data/datasources/weather_service.dart';
@@ -52,7 +54,23 @@ Future<void> main() async {
   AppLogger.initCrashReporting();
   await EasyLocalization.ensureInitialized();
 
-  assert(EnvConfig.validateHttpsUrls(), 'Security Warning: All base URLs must use HTTPS scheme');
+  final integrityReport = await DeviceSecurityService().checkIntegrity();
+  if (integrityReport.isCompromised) {
+    AppLogger().warning(
+      'Security',
+      'Device integrity warning detected: ${integrityReport.threats.join(",")}',
+    );
+  }
+
+  if (!EnvConfig.validateHttpsUrls()) {
+    throw StateError(
+      'Security Error: All configured base URLs must use valid HTTPS URLs.',
+    );
+  }
+
+  final pinnedHttpClient = PinnedHttpClient(
+    hostPins: EnvConfig.parseSslCertPins(),
+  );
 
   await CacheService.init();
   await NotificationService().init();
@@ -70,6 +88,7 @@ Future<void> main() async {
     await Supabase.initialize(
       url: EnvConfig.supabaseUrl,
       publishableKey: EnvConfig.supabaseAnonKey,
+      httpClient: pinnedHttpClient,
       // Simpan session (JWT + refresh token) di secure storage,
       // bukan plaintext SharedPreferences.
       authOptions: FlutterAuthClientOptions(
@@ -78,11 +97,11 @@ Future<void> main() async {
     ).timeout(const Duration(seconds: 10));
     appStartedOffline = false;
   } on TimeoutException {
-    debugPrint('Supabase initialization timeout - continuing offline');
+    AppLogger().warning('Main', 'Supabase initialization timeout - continuing offline');
     appStartedOffline = true;
     CacheService().setConnected(false);
   } catch (e) {
-    debugPrint('Supabase initialization error: $e - continuing offline');
+    AppLogger().warning('Main', 'Supabase initialization error - continuing offline', e);
     appStartedOffline = true;
     CacheService().setConnected(false);
   }
@@ -93,19 +112,22 @@ Future<void> main() async {
       path: 'assets/translations',
       fallbackLocale: const Locale('id'),
       startLocale: const Locale('id'),
-      child: const MainApp(),
+      child: MainApp(httpClient: pinnedHttpClient),
     ),
   );
 }
 
 class MainApp extends StatelessWidget {
-  const MainApp({super.key});
+  final PinnedHttpClient? httpClient;
+  const MainApp({super.key, this.httpClient});
 
   @override
   Widget build(BuildContext context) {
+    final client = httpClient ??
+        PinnedHttpClient(hostPins: EnvConfig.parseSslCertPins());
     final cacheService = CacheService();
-    final weatherService = WeatherService();
-    final locationService = LocationService();
+    final weatherService = WeatherService(httpClient: client);
+    final locationService = LocationService(httpClient: client);
     final pestService = PestService();
     final tipsService = TipsService();
     final scheduleService = PlantingScheduleService();
@@ -151,6 +173,7 @@ class MainApp extends StatelessWidget {
           create: (_) => ChatbotRepository(
             chatbotService: ChatbotService(
               apiKey: EnvConfig.geminiApiKey,
+              httpClient: client,
             ),
             cacheService: cacheService,
           ),
