@@ -43,8 +43,12 @@ class CacheService {
 
   /// Initialize Hive and open all boxes with encryption
   /// Call this in main() before runApp()
-  static Future<void> init() async {
-    await Hive.initFlutter();
+  static Future<void> init([String? path]) async {
+    if (path != null) {
+      Hive.init(path);
+    } else {
+      await Hive.initFlutter();
+    }
 
     final encryptionKey = await _getEncryptionKey();
 
