@@ -279,10 +279,10 @@ class _CustomAppBarState extends State<CustomAppBar> {
                 (widget.isOnline
                     ? WeatherDataSource.live
                     : WeatherDataSource.cached);
-            final bool isLive =
-                widget.isOnline && effectiveSource == WeatherDataSource.live;
+            final bool showOnline = widget.isOnline &&
+                effectiveSource != WeatherDataSource.unavailable;
             final Color barColor;
-            if (isLive) {
+            if (showOnline) {
               barColor = AppColors.primaryGreen;
             } else if (effectiveSource == WeatherDataSource.unavailable) {
               barColor = Colors.blueGrey.shade700;
@@ -302,14 +302,14 @@ class _CustomAppBarState extends State<CustomAppBar> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    isLive ? Icons.cloud_done : Icons.cloud_off,
+                    showOnline ? Icons.cloud_done : Icons.cloud_off,
                     color: Colors.white,
                     size: 18,
                   ),
                   const SizedBox(width: 8),
                   Flexible(
                     child: Text(
-                      isLive
+                      showOnline
                           ? 'home.sync_online'.tr(args: [_formatLastSync()])
                           : 'home.sync_offline'.tr(args: [_formatLastSync()]),
                       maxLines: 1,

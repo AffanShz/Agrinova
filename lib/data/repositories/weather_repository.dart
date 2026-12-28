@@ -288,14 +288,17 @@ class WeatherRepository {
     );
   }
 
-  /// Simpan data cuaca ke cache
+  /// Simpan data cuaca ke cache.
+  /// [forecastList] hanya diteruskan jika tidak null dan tidak kosong.
   Future<void> saveWeatherToCache({
     required Map<String, dynamic> currentWeather,
-    required List<dynamic> forecastList,
+    List<dynamic>? forecastList,
   }) async {
     await _cacheService.saveWeatherData(
       currentWeather: currentWeather,
-      forecastList: forecastList,
+      forecastList: (forecastList != null && forecastList.isNotEmpty)
+          ? forecastList
+          : null,
     );
   }
 

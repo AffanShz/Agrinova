@@ -15,6 +15,8 @@ import 'package:agrinova/widgets/custom_app_bar.dart';
 
 class _FakeWeatherService extends WeatherService {
   bool shouldThrow = false;
+  bool shouldThrowForecast = false;
+  bool returnEmptyForecast = false;
 
   @override
   Future<Map<String, dynamic>> fetchCurrentWeather(
@@ -41,7 +43,10 @@ class _FakeWeatherService extends WeatherService {
   @override
   Future<Map<String, dynamic>> fetchForecast(
       {required double lat, required double lon}) async {
-    if (shouldThrow) throw Exception('Network down');
+    if (shouldThrow || shouldThrowForecast) throw Exception('Network down');
+    if (returnEmptyForecast) {
+      return {'list': []};
+    }
     return {
       'list': [
         {
@@ -80,6 +85,7 @@ class _FakeCacheService extends CacheService {
   String? cachedShortLocation;
   Map<String, double>? coords = {'latitude': -6.57, 'longitude': 107.76};
   int saveWeatherCount = 0;
+  List<dynamic>? lastSavedForecast;
 
   @override
   bool getOfflineMode() => offlineMode;
@@ -105,11 +111,14 @@ class _FakeCacheService extends CacheService {
   @override
   Future<void> saveWeatherData({
     required Map<String, dynamic> currentWeather,
-    required List<dynamic> forecastList,
+    List<dynamic>? forecastList,
   }) async {
     saveWeatherCount++;
+    lastSavedForecast = forecastList;
     cachedWeather = currentWeather;
-    cachedForecast = forecastList;
+    if (forecastList != null && forecastList.isNotEmpty) {
+      cachedForecast = forecastList;
+    }
     cacheTime = DateTime.now();
   }
 }
@@ -281,6 +290,236 @@ void main() {
       expect(loaded.currentWeather, isNotNull);
       expect(loaded.lastSyncTime, isNotNull);
       expect(cacheService.saveWeatherCount, 1);
+      expect(cacheService.lastSavedForecast, isNotEmpty);
+
+      await sub.cancel();
+      await bloc.close();
+    });
+
+    test(
+        'LoadHomeData with cache and normal connection does not emit isOnline: false before live data arrives',
+        () async {
+      final savedTime = DateTime(2026, 6, 1, 7, 15);
+      final weatherService = _FakeWeatherService()..shouldThrow = false;
+      final cacheService = _FakeCacheService()
+        ..offlineMode = false
+        ..cacheTime = savedTime
+        ..cachedWeather = {
+          'main': {'temp': 26.0, 'humidity': 82},
+          'weather': [
+            {'id': 802, 'main': 'Clouds', 'description': 'Berawan', 'icon': '03d'}
+          ],
+          'name': 'Subang',
+        }
+        ..cachedForecast = [
+          {
+            'dt': savedTime.millisecondsSinceEpoch ~/ 1000,
+            'dt_txt': savedTime.toIso8601String(),
+            'main': {'temp': 26.0},
+            'weather': [
+              {'id': 802, 'main': 'Clouds', 'description': 'Berawan', 'icon': '03d'}
+            ],
+            'pop': 0.2,
+          }
+        ];
+      final repo = WeatherRepository(
+        weatherService: weatherService,
+        locationService: _FakeLocationService(),
+        cacheService: cacheService,
+      );
+      final bloc = HomeBloc(
+        weatherRepository: repo,
+        cacheService: cacheService,
+      );
+
+      final states = <HomeState>[];
+      final sub = bloc.stream.listen(states.add);
+
+      bloc.add(LoadHomeData());
+      await Future.delayed(const Duration(milliseconds: 100));
+
+      expect(states.first, isA<HomeLoading>());
+      final loadedStates = states.whereType<HomeLoaded>().toList();
+      expect(loadedStates, hasLength(2));
+
+      // First HomeLoaded is warm-start from cache while live fetch is in progress:
+      // must NOT flag isOnline: false.
+      expect(loadedStates[0].currentSource, WeatherDataSource.cached);
+      expect(loadedStates[0].isOnline, isTrue);
+      expect(loadedStates[0].lastSyncTime, savedTime);
+
+      // Second HomeLoaded is live data from API.
+      expect(loadedStates[1].currentSource, WeatherDataSource.live);
+      expect(loadedStates[1].isOnline, isTrue);
+      expect(loadedStates.any((s) => !s.isOnline), isFalse);
+
+      await sub.cancel();
+      await bloc.close();
+    });
+
+    test(
+        'LoadHomeData with cache and normal connection only emits isOnline: false after live fetch fails',
+        () async {
+      final savedTime = DateTime(2026, 6, 1, 7, 15);
+      final weatherService = _FakeWeatherService()..shouldThrow = true;
+      final cacheService = _FakeCacheService()
+        ..offlineMode = false
+        ..cacheTime = savedTime
+        ..cachedWeather = {
+          'main': {'temp': 26.0, 'humidity': 82},
+          'weather': [
+            {'id': 802, 'main': 'Clouds', 'description': 'Berawan', 'icon': '03d'}
+          ],
+          'name': 'Subang',
+        }
+        ..cachedForecast = [];
+      final repo = WeatherRepository(
+        weatherService: weatherService,
+        locationService: _FakeLocationService(),
+        cacheService: cacheService,
+      );
+      final bloc = HomeBloc(
+        weatherRepository: repo,
+        cacheService: cacheService,
+      );
+
+      final states = <HomeState>[];
+      final sub = bloc.stream.listen(states.add);
+
+      bloc.add(LoadHomeData());
+      await Future.delayed(const Duration(milliseconds: 100));
+
+      expect(states.first, isA<HomeLoading>());
+      final loadedStates = states.whereType<HomeLoaded>().toList();
+      expect(loadedStates, hasLength(2));
+
+      // Warm-start state stays online while live fetch is still pending.
+      expect(loadedStates[0].currentSource, WeatherDataSource.cached);
+      expect(loadedStates[0].isOnline, isTrue);
+
+      // After live fetch fails, offline indicator is turned on.
+      expect(loadedStates[1].currentSource, WeatherDataSource.cached);
+      expect(loadedStates[1].isOnline, isFalse);
+      expect(loadedStates[1].lastSyncTime, savedTime);
+
+      await sub.cancel();
+      await bloc.close();
+    });
+
+    test(
+        'LoadHomeData in offline mode with cache immediately emits isOnline: false',
+        () async {
+      final savedTime = DateTime(2026, 6, 1, 7, 15);
+      final weatherService = _FakeWeatherService();
+      final cacheService = _FakeCacheService()
+        ..offlineMode = true
+        ..cacheTime = savedTime
+        ..cachedWeather = {
+          'main': {'temp': 26.0, 'humidity': 82},
+          'weather': [
+            {'id': 802, 'main': 'Clouds', 'description': 'Berawan', 'icon': '03d'}
+          ],
+          'name': 'Subang',
+        }
+        ..cachedForecast = [];
+      final repo = WeatherRepository(
+        weatherService: weatherService,
+        locationService: _FakeLocationService(),
+        cacheService: cacheService,
+      );
+      final bloc = HomeBloc(
+        weatherRepository: repo,
+        cacheService: cacheService,
+      );
+
+      final states = <HomeState>[];
+      final sub = bloc.stream.listen(states.add);
+
+      bloc.add(LoadHomeData());
+      await Future.delayed(const Duration(milliseconds: 50));
+
+      expect(states.first, isA<HomeLoading>());
+      final loadedStates = states.whereType<HomeLoaded>().toList();
+      expect(loadedStates, hasLength(1));
+      expect(loadedStates[0].currentSource, WeatherDataSource.cached);
+      expect(loadedStates[0].isOnline, isFalse);
+      expect(loadedStates[0].lastSyncTime, savedTime);
+
+      await sub.cancel();
+      await bloc.close();
+    });
+
+    test(
+        'does not save cached forecast as new data when only current weather is live',
+        () async {
+      final existingForecast = [
+        {
+          'dt': 1700000000,
+          'dt_txt': '2026-05-01 12:00:00',
+          'main': {'temp': 25.0},
+          'weather': [
+            {'id': 801, 'main': 'Clouds', 'description': 'Berawan', 'icon': '02d'}
+          ],
+          'pop': 0.3,
+        }
+      ];
+      final weatherService = _FakeWeatherService()..shouldThrowForecast = true;
+      final cacheService = _FakeCacheService()
+        ..cachedForecast = existingForecast;
+      final repo = WeatherRepository(
+        weatherService: weatherService,
+        locationService: _FakeLocationService(),
+        cacheService: cacheService,
+      );
+      final bloc = HomeBloc(
+        weatherRepository: repo,
+        cacheService: cacheService,
+      );
+
+      final states = <HomeState>[];
+      final sub = bloc.stream.listen(states.add);
+
+      bloc.add(LoadHomeData());
+      await Future.delayed(const Duration(milliseconds: 100));
+
+      final loaded = states.whereType<HomeLoaded>().last;
+      expect(loaded.currentSource, WeatherDataSource.live);
+      expect(loaded.forecastSource, WeatherDataSource.cached);
+      expect(cacheService.saveWeatherCount, 1);
+      expect(cacheService.lastSavedForecast, isNull);
+      expect(cacheService.cachedForecast, existingForecast);
+
+      await sub.cancel();
+      await bloc.close();
+    });
+
+    test(
+        'does not save empty forecast when only current weather is live and forecast is unavailable or empty',
+        () async {
+      final weatherService = _FakeWeatherService()..returnEmptyForecast = true;
+      final cacheService = _FakeCacheService()..cachedForecast = null;
+      final repo = WeatherRepository(
+        weatherService: weatherService,
+        locationService: _FakeLocationService(),
+        cacheService: cacheService,
+      );
+      final bloc = HomeBloc(
+        weatherRepository: repo,
+        cacheService: cacheService,
+      );
+
+      final states = <HomeState>[];
+      final sub = bloc.stream.listen(states.add);
+
+      bloc.add(LoadHomeData());
+      await Future.delayed(const Duration(milliseconds: 100));
+
+      final loaded = states.whereType<HomeLoaded>().last;
+      expect(loaded.currentSource, WeatherDataSource.live);
+      expect(loaded.forecastList, isEmpty);
+      expect(cacheService.saveWeatherCount, 1);
+      expect(cacheService.lastSavedForecast, isNull);
+      expect(cacheService.cachedForecast, isNull);
 
       await sub.cancel();
       await bloc.close();
@@ -330,6 +569,28 @@ void main() {
     });
 
     testWidgets(
+        'CustomAppBar does not show offline indicator during online warm-start with cached data',
+        (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CustomAppBar(
+              isOnline: true,
+              dataSource: WeatherDataSource.cached,
+              lastSyncTime: DateTime.now().subtract(const Duration(minutes: 5)),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byIcon(Icons.cloud_done), findsOneWidget);
+      expect(find.byIcon(Icons.cloud_off), findsNothing);
+      expect(find.textContaining('sync_online'), findsOneWidget);
+      expect(find.textContaining('sync_offline'), findsNothing);
+    });
+
+    testWidgets(
         'HomeScreen keeps CustomAppBar, TipsList, and QuickAccess rendered when currentWeather is null and retry button dispatches LoadHomeData',
         (tester) async {
       final fakeBloc = _RecordingHomeBloc(
@@ -359,8 +620,12 @@ void main() {
       expect(find.text('home.weather_unavailable_title'), findsOneWidget);
       expect(find.byIcon(Icons.cloud_off), findsAtLeastNWidgets(1));
 
-      final retryButton = find.widgetWithText(ElevatedButton, 'common.retry');
+      final retryButton = find.bySubtype<ElevatedButton>();
       expect(retryButton, findsOneWidget);
+      expect(
+        find.descendant(of: retryButton, matching: find.text('common.retry')),
+        findsOneWidget,
+      );
       await tester.tap(retryButton);
       await tester.pump();
 

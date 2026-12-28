@@ -36,8 +36,10 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
     // Check if offline mode is enabled
     final offlineMode = _cacheService.getOfflineMode();
 
-    // Load dari cache dulu agar tampilan tidak kosong
-    final cachedState = _loadFromCache();
+    // Load dari cache dulu agar tampilan tidak kosong.
+    // Jangan tandai isOnline: false saat koneksi normal masih mengambil data live;
+    // indikator offline hanya aktif jika offlineMode aktif atau pengambilan data gagal.
+    final cachedState = _loadFromCache(isOnline: !offlineMode);
     if (cachedState != null) {
       emit(cachedState);
     }
@@ -98,7 +100,7 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
   }
 
   /// Load data dari cache via repository
-  HomeLoaded? _loadFromCache() {
+  HomeLoaded? _loadFromCache({required bool isOnline}) {
     try {
       final cachedWeather = _cacheService.getCachedCurrentWeather();
       final cachedForecast = _cacheService.getCachedForecast();
@@ -119,7 +121,7 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
           detailedLocation: cachedLocation,
           shortLocation: cachedShortLocation,
           lastSyncTime: cacheTime,
-          isOnline: false,
+          isOnline: isOnline,
           alertMessage: alertMessage,
         );
       }
@@ -225,12 +227,15 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
       final shortLocationStr = bundle.shortLocation;
       final isLiveCurrent =
           bundle.currentSource == WeatherDataSource.live && current != null;
+      final isLiveForecast =
+          bundle.forecastSource == WeatherDataSource.live &&
+              forecastList.isNotEmpty;
 
-      // Save to cache via Repository — hanya jika data benar-benar live dari API
+      // Save to cache via Repository — hanya simpan data yang benar-benar live dari API
       if (isLiveCurrent) {
         await _weatherRepository.saveWeatherToCache(
           currentWeather: current,
-          forecastList: forecastList,
+          forecastList: isLiveForecast ? forecastList : null,
         );
       }
 
@@ -270,9 +275,9 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
         emit(fallbackState.copyWith(isOnline: false));
       } else {
         // Coba load dari cache sebagai last resort
-        final cachedState = _loadFromCache();
+        final cachedState = _loadFromCache(isOnline: false);
         if (cachedState != null) {
-          emit(cachedState.copyWith(isOnline: false));
+          emit(cachedState);
         } else {
           emit(_buildUnavailableState());
         }

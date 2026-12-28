@@ -45,7 +45,7 @@ class HomeLoaded extends HomeState {
   /// Waktu terakhir data disinkronkan
   final DateTime? lastSyncTime;
 
-  /// Apakah saat ini online (data cuaca saat ini berasal dari live API)
+  /// Apakah koneksi/mode online aktif (false jika mode offline aktif atau pengambilan data gagal)
   final bool isOnline;
 
   /// Pesan alert/rekomendasi tanaman berdasarkan cuaca
