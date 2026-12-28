@@ -9,6 +9,7 @@ import '../bloc/scanner_state.dart';
 import '../../history/screens/history_screen.dart';
 import '../../history/bloc/history_bloc.dart';
 import '../../history/bloc/history_event.dart';
+import '../../../data/repositories/drug_repository.dart';
 import '../../../data/repositories/history_repository.dart';
 import '../../../data/datasources/pest_services.dart';
 import '../../../core/services/cache_service.dart';
@@ -27,8 +28,13 @@ class ScannerScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    DrugRepository? drugRepository;
+    try {
+      drugRepository = context.read<DrugRepository>();
+    } catch (_) {}
+
     return BlocProvider(
-      create: (context) => ScannerBloc(),
+      create: (context) => ScannerBloc(drugRepository: drugRepository),
       child: const ScannerView(),
     );
   }

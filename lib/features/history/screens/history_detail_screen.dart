@@ -1,18 +1,23 @@
-import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:agrinova/core/constants/colors.dart';
 import '../../../data/models/prediction_history.dart';
 import '../../../data/datasources/pest_services.dart';
+import '../../../data/repositories/drug_repository.dart';
 import '../../drugs/screens/drug_detail_screen.dart';
 import '../../chatbot/screens/chatbot_screen.dart';
 
 class HistoryDetailScreen extends StatefulWidget {
   final PredictionHistory item;
+  final DrugRepository? drugRepository;
 
-  const HistoryDetailScreen({super.key, required this.item});
+  const HistoryDetailScreen({
+    super.key,
+    required this.item,
+    this.drugRepository,
+  });
 
   @override
   State<HistoryDetailScreen> createState() => _HistoryDetailScreenState();
@@ -29,6 +34,15 @@ class _HistoryDetailScreenState extends State<HistoryDetailScreen> {
   void initState() {
     super.initState();
     _loadDetail();
+  }
+
+  DrugRepository _resolveDrugRepository() {
+    if (widget.drugRepository != null) return widget.drugRepository!;
+    try {
+      return context.read<DrugRepository>();
+    } catch (_) {
+      return DrugRepository();
+    }
   }
 
   Future<void> _loadDetail() async {
@@ -48,15 +62,14 @@ class _HistoryDetailScreenState extends State<HistoryDetailScreen> {
       } catch (_) {}
 
       try {
-        final jsonString =
-            await rootBundle.loadString('katalog_obat_tanaman.json');
-        final data = jsonDecode(jsonString) as List<dynamic>;
+        final drugRepository = _resolveDrugRepository();
+        final data = await drugRepository.fetchDrugs();
 
         final qPlant = item.plantType.toLowerCase();
         final qDisease = item.disease.toLowerCase();
 
         for (final entry in data) {
-          final drug = Map<String, dynamic>.from(entry as Map<String, dynamic>);
+          final drug = Map<String, dynamic>.from(entry);
           final tanamanRaw = drug['tanaman'];
           final sasaranRaw = drug['sasaran'];
 
@@ -91,8 +104,7 @@ class _HistoryDetailScreenState extends State<HistoryDetailScreen> {
 
         if (drugs.isEmpty) {
           for (final entry in data) {
-            final drug =
-                Map<String, dynamic>.from(entry as Map<String, dynamic>);
+            final drug = Map<String, dynamic>.from(entry);
             final tanamanRaw = drug['tanaman'];
             bool matchPlant = false;
             if (tanamanRaw is List) {
