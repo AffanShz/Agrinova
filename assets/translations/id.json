@@ -24,7 +24,9 @@
         "sync_online": "Online – Data terakhir: {}",
         "sync_offline": "Mode Offline – Data terakhir: {}",
         "cache_message": "Menampilkan data dari cache",
-        "see_all": "Lihat Semua"
+        "see_all": "Lihat Semua",
+        "weather_unavailable_title": "Data cuaca belum tersedia",
+        "weather_unavailable_desc": "Periksa koneksi internet Anda lalu coba lagi untuk memuat informasi cuaca terkini."
     },
     "settings": {
         "title": "Pengaturan",
@@ -93,7 +95,10 @@
     },
     "weather": {
         "detail_title": "Detail Cuaca",
-        "load_error": "Gagal memuat data cuaca. Periksa koneksi internet."
+        "load_error": "Gagal memuat data cuaca. Periksa koneksi internet.",
+        "offline_no_cache": "Mode offline aktif dan belum ada data cuaca tersimpan.",
+        "cached_banner": "Menampilkan data cuaca offline (terakhir diperbarui: {})",
+        "cached_banner_unknown": "Menampilkan data cuaca offline"
     },
     "tips": {
         "title": "Tips Pertanian",

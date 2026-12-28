@@ -3,16 +3,42 @@ import 'package:agrinova/data/datasources/weather_service.dart';
 import 'package:agrinova/data/datasources/location_service.dart';
 import 'package:agrinova/core/services/cache_service.dart';
 
+/// Sumber data cuaca untuk membedakan data live API, cache offline, atau tidak tersedia
+enum WeatherDataSource {
+  live,
+  cached,
+  unavailable,
+}
+
+/// Hasil fetch satu endpoint cuaca beserta asal data dan waktu pengambilan
+class WeatherResult<T> {
+  final T data;
+  final WeatherDataSource source;
+  final DateTime? fetchedAt;
+
+  const WeatherResult({
+    required this.data,
+    required this.source,
+    this.fetchedAt,
+  });
+}
+
 /// Hasil gabungan fetch paralel cuaca saat ini, prakiraan, dan lokasi detail
 class WeatherBundle {
-  final Map<String, dynamic> currentWeather;
+  final Map<String, dynamic>? currentWeather;
   final List<dynamic> forecastList;
   final String? detailedLocation;
   final String? shortLocation;
+  final WeatherDataSource currentSource;
+  final WeatherDataSource forecastSource;
+  final DateTime? fetchedAt;
 
   const WeatherBundle({
     required this.currentWeather,
     required this.forecastList,
+    required this.currentSource,
+    required this.forecastSource,
+    this.fetchedAt,
     this.detailedLocation,
     this.shortLocation,
   });
@@ -33,212 +59,209 @@ class WeatherRepository {
         _locationService = locationService,
         _cacheService = cacheService;
 
-  /// Dummy data cuaca saat ini untuk fallback — struktur mengikuti OpenWeatherMap API
-  static Map<String, dynamic> _buildDummyCurrentWeather() => {
-    'main': {
-      'temp': 28.5,
-      'feels_like': 30.2,
-      'temp_min': 25.0,
-      'temp_max': 31.0,
-      'pressure': 1013,
-      'humidity': 72,
-    },
-    'weather': [
-      {
-        'id': 803,
-        'main': 'Clouds',
-        'description': 'Berawan',
-        'icon': '04d',
-      }
-    ],
-    'clouds': {'all': 60},
-    'wind': {
-      'speed': 3.5,
-      'deg': 230,
-    },
-    'visibility': 9000,
-    'dt': DateTime.now().millisecondsSinceEpoch ~/ 1000,
-    'name': 'Lokasi Anda',
-  };
-
-  /// Dummy forecast cuaca untuk fallback — dibangun fresh setiap dipanggil.
-  /// Schema harus persis mengikuti OpenWeatherMap 5-day/3-hour forecast API
-  /// agar konsumen (forecast_list, hourly_forecast_widget, weather_detail_screen)
-  /// tidak crash saat membaca item['main']['temp'] & item['weather'][0]['icon'].
-  static List<dynamic> _buildDummyForecast() {
-    final now = DateTime.now();
-    return [
-      {
-        'dt': now.add(const Duration(hours: 1)).millisecondsSinceEpoch ~/ 1000,
-        'main': {'temp': 28.0, 'temp_min': 27.0, 'temp_max': 29.0, 'humidity': 70, 'pressure': 1013},
-        'weather': [{'id': 803, 'main': 'Clouds', 'description': 'Berawan', 'icon': '04d'}],
-        'pop': 0.0,
-        'wind': {'speed': 3.0, 'deg': 200},
-        'dt_txt': now.add(const Duration(hours: 1)).toIso8601String(),
-      },
-      {
-        'dt': now.add(const Duration(hours: 7)).millisecondsSinceEpoch ~/ 1000,
-        'main': {'temp': 27.5, 'temp_min': 26.0, 'temp_max': 28.5, 'humidity': 75, 'pressure': 1012},
-        'weather': [{'id': 500, 'main': 'Rain', 'description': 'Hujan ringan', 'icon': '10d'}],
-        'pop': 0.3,
-        'wind': {'speed': 4.0, 'deg': 210},
-        'dt_txt': now.add(const Duration(hours: 7)).toIso8601String(),
-      },
-      {
-        'dt': now.add(const Duration(hours: 13)).millisecondsSinceEpoch ~/ 1000,
-        'main': {'temp': 25.0, 'temp_min': 24.0, 'temp_max': 26.0, 'humidity': 85, 'pressure': 1011},
-        'weather': [{'id': 501, 'main': 'Rain', 'description': 'Hujan', 'icon': '10n'}],
-        'pop': 0.8,
-        'wind': {'speed': 5.0, 'deg': 220},
-        'dt_txt': now.add(const Duration(hours: 13)).toIso8601String(),
-      },
-      {
-        'dt': now.add(const Duration(hours: 19)).millisecondsSinceEpoch ~/ 1000,
-        'main': {'temp': 24.5, 'temp_min': 23.5, 'temp_max': 25.5, 'humidity': 72, 'pressure': 1012},
-        'weather': [{'id': 802, 'main': 'Clouds', 'description': 'Berawan', 'icon': '03n'}],
-        'pop': 0.2,
-        'wind': {'speed': 3.5, 'deg': 230},
-        'dt_txt': now.add(const Duration(hours: 19)).toIso8601String(),
-      },
-    ];
-  }
-
-  /// Fetch cuaca saat ini
-  /// Fallback: cache → dummy data lokal
-  Future<Map<String, dynamic>> fetchCurrentWeather({
+  /// Fetch cuaca saat ini dengan metadata asal data (live / cached / unavailable)
+  Future<WeatherResult<Map<String, dynamic>?>> fetchCurrentWeather({
     double? lat,
     double? lon,
   }) async {
-    // Cek offline mode
     final offlineMode = _cacheService.getOfflineMode();
-
-    // Load dari cache dulu
     final cachedWeather = _cacheService.getCachedCurrentWeather();
+    final cacheTime = _cacheService.getWeatherCacheTime();
+
+    if (offlineMode) {
+      if (cachedWeather != null) {
+        debugPrint('WeatherRepository: Offline mode, returning cached weather');
+        return WeatherResult<Map<String, dynamic>?>(
+          data: cachedWeather,
+          source: WeatherDataSource.cached,
+          fetchedAt: cacheTime,
+        );
+      }
+      debugPrint('WeatherRepository: Offline mode and weather cache is empty');
+      return const WeatherResult<Map<String, dynamic>?>(
+        data: null,
+        source: WeatherDataSource.unavailable,
+        fetchedAt: null,
+      );
+    }
 
     // Resolve coordinates: provided -> cache
     final cachedCoords = _cacheService.getCachedCoordinates();
-    if (lat == null && cachedCoords == null) {
-      // Tidak ada koordinat GPS maupun cache: hindari koordinat hardcoded palsu
-      if (cachedWeather != null) return cachedWeather;
-      debugPrint('WeatherRepository: No GPS or cached coordinates available, using fallback');
-      return _buildDummyCurrentWeather();
-    }
+    final resolvedLat = lat ?? cachedCoords?['latitude'];
+    final resolvedLon = lon ?? cachedCoords?['longitude'];
 
-    double resolvedLat = lat ?? cachedCoords!['latitude']!;
-    double resolvedLon = lon ?? cachedCoords!['longitude']!;
-
-    if (cachedWeather != null) {
-      debugPrint('WeatherRepository: Loaded weather from cache');
-
-      if (offlineMode) {
-        return cachedWeather;
+    if (resolvedLat == null || resolvedLon == null) {
+      if (cachedWeather != null) {
+        return WeatherResult<Map<String, dynamic>?>(
+          data: cachedWeather,
+          source: WeatherDataSource.cached,
+          fetchedAt: cacheTime,
+        );
       }
+      debugPrint('WeatherRepository: No GPS or cached coordinates available');
+      return const WeatherResult<Map<String, dynamic>?>(
+        data: null,
+        source: WeatherDataSource.unavailable,
+        fetchedAt: null,
+      );
     }
 
     // Fetch dari API
     try {
-      final weather =
-          await _weatherService.fetchCurrentWeather(lat: resolvedLat, lon: resolvedLon);
-      return weather;
+      final weather = await _weatherService.fetchCurrentWeather(
+        lat: resolvedLat,
+        lon: resolvedLon,
+      );
+      return WeatherResult<Map<String, dynamic>?>(
+        data: weather,
+        source: WeatherDataSource.live,
+        fetchedAt: DateTime.now(),
+      );
     } catch (e) {
       debugPrint('WeatherRepository: API error - $e');
 
       // Fallback ke cache jika API gagal
       if (cachedWeather != null) {
-        return cachedWeather;
+        return WeatherResult<Map<String, dynamic>?>(
+          data: cachedWeather,
+          source: WeatherDataSource.cached,
+          fetchedAt: cacheTime,
+        );
       }
 
-      // Fallback terakhir: gunakan dummy data lokal
-      debugPrint('WeatherRepository: Using dummy weather data as fallback');
-      return _buildDummyCurrentWeather();
+      return const WeatherResult<Map<String, dynamic>?>(
+        data: null,
+        source: WeatherDataSource.unavailable,
+        fetchedAt: null,
+      );
     }
   }
 
-  /// Fetch forecast cuaca
-  /// Fallback: cache → dummy data lokal
-  Future<List<dynamic>> fetchForecast({
+  /// Fetch forecast cuaca dengan metadata asal data (live / cached / unavailable)
+  Future<WeatherResult<List<dynamic>>> fetchForecast({
     double? lat,
     double? lon,
   }) async {
-    // Cek offline mode
     final offlineMode = _cacheService.getOfflineMode();
-
-    // Load dari cache dulu
     final cachedForecast = _cacheService.getCachedForecast();
+    final cacheTime = _cacheService.getWeatherCacheTime();
+
+    if (offlineMode) {
+      if (cachedForecast != null) {
+        debugPrint('WeatherRepository: Offline mode, returning cached forecast');
+        return WeatherResult<List<dynamic>>(
+          data: cachedForecast,
+          source: WeatherDataSource.cached,
+          fetchedAt: cacheTime,
+        );
+      }
+      debugPrint('WeatherRepository: Offline mode and forecast cache is empty');
+      return const WeatherResult<List<dynamic>>(
+        data: [],
+        source: WeatherDataSource.unavailable,
+        fetchedAt: null,
+      );
+    }
 
     // Resolve coordinates: provided -> cache
     final cachedCoords = _cacheService.getCachedCoordinates();
-    if (lat == null && cachedCoords == null) {
-      if (cachedForecast != null) return cachedForecast;
-      debugPrint('WeatherRepository: No GPS or cached coordinates available, using fallback forecast');
-      return _buildDummyForecast();
-    }
+    final resolvedLat = lat ?? cachedCoords?['latitude'];
+    final resolvedLon = lon ?? cachedCoords?['longitude'];
 
-    double resolvedLat = lat ?? cachedCoords!['latitude']!;
-    double resolvedLon = lon ?? cachedCoords!['longitude']!;
-
-    if (cachedForecast != null) {
-      debugPrint('WeatherRepository: Loaded forecast from cache');
-
-      if (offlineMode) {
-        return cachedForecast;
+    if (resolvedLat == null || resolvedLon == null) {
+      if (cachedForecast != null) {
+        return WeatherResult<List<dynamic>>(
+          data: cachedForecast,
+          source: WeatherDataSource.cached,
+          fetchedAt: cacheTime,
+        );
       }
+      debugPrint('WeatherRepository: No GPS or cached coordinates available for forecast');
+      return const WeatherResult<List<dynamic>>(
+        data: [],
+        source: WeatherDataSource.unavailable,
+        fetchedAt: null,
+      );
     }
 
     // Fetch dari API
     try {
-      final forecast = await _weatherService.fetchForecast(lat: resolvedLat, lon: resolvedLon);
-      return forecast['list'] ?? [];
+      final forecast = await _weatherService.fetchForecast(
+        lat: resolvedLat,
+        lon: resolvedLon,
+      );
+      return WeatherResult<List<dynamic>>(
+        data: forecast['list'] ?? [],
+        source: WeatherDataSource.live,
+        fetchedAt: DateTime.now(),
+      );
     } catch (e) {
       debugPrint('WeatherRepository: API error - $e');
 
       // Fallback ke cache jika API gagal
       if (cachedForecast != null) {
-        return cachedForecast;
+        return WeatherResult<List<dynamic>>(
+          data: cachedForecast,
+          source: WeatherDataSource.cached,
+          fetchedAt: cacheTime,
+        );
       }
 
-      // Fallback terakhir: gunakan dummy forecast lokal
-      debugPrint('WeatherRepository: Using dummy forecast data as fallback');
-      return _buildDummyForecast();
+      return const WeatherResult<List<dynamic>>(
+        data: [],
+        source: WeatherDataSource.unavailable,
+        fetchedAt: null,
+      );
     }
   }
 
   /// Fetch lokasi detail
+  /// Menganggap string kosong dari geocoding sebagai kegagalan dan fallback ke cache (atau null jika cache kosong).
   Future<Map<String, String?>> fetchDetailedLocation(double lat, double lon) async {
     try {
       final locationData = await _locationService.getDetailedLocation(lat, lon);
-      final locationStr = locationData['full'];
-      final shortStr = locationData['short'];
+      final locationStr = locationData['full']?.trim();
+      final shortStr = locationData['short']?.trim();
+
+      if (locationStr == null ||
+          locationStr.isEmpty ||
+          shortStr == null ||
+          shortStr.isEmpty) {
+        throw StateError('Empty geocoding result');
+      }
 
       // Save ke cache
-      if (locationStr != null && locationStr.isNotEmpty) {
-        await _cacheService.saveLocationData(
-          locationStr,
-          shortStr ?? locationStr,
-          lat,
-          lon,
-        );
-      }
+      await _cacheService.saveLocationData(
+        locationStr,
+        shortStr,
+        lat,
+        lon,
+      );
 
       return {
         'full': locationStr,
-        'short': shortStr?.isNotEmpty == true ? shortStr : locationStr,
+        'short': shortStr,
       };
     } catch (e) {
       debugPrint('WeatherRepository: Location error - $e');
-      // Fallback ke cached location atau dummy
-      final cachedFull = _cacheService.getCachedDetailedLocation() ?? 'Jakarta, Indonesia';
-      final cachedShort = _cacheService.getCachedShortLocation() ?? cachedFull;
+      final cachedFull = _cacheService.getCachedDetailedLocation();
+      final cachedShort = _cacheService.getCachedShortLocation();
+      final normalizedFull =
+          (cachedFull != null && cachedFull.trim().isNotEmpty) ? cachedFull : null;
+      final normalizedShort =
+          (cachedShort != null && cachedShort.trim().isNotEmpty)
+              ? cachedShort
+              : normalizedFull;
       return {
-        'full': cachedFull,
-        'short': cachedShort,
+        'full': normalizedFull,
+        'short': normalizedShort,
       };
     }
   }
 
   /// Fetch cuaca saat ini, prakiraan, dan lokasi detail secara paralel
   /// untuk memangkas waktu tunggu jaringan. Setiap endpoint tetap mengisolasi
-  /// error dan menerapkan fallback cache/dummy masing-masing.
+  /// error dan menerapkan fallback cache masing-masing.
   Future<WeatherBundle> fetchWeatherBundle({
     double? lat,
     double? lon,
@@ -251,25 +274,31 @@ class WeatherRepository {
             const {'full': null, 'short': null},
           );
 
-    final (currentWeather, forecastList, locationMap) =
+    final (currentResult, forecastResult, locationMap) =
         await (currentFuture, forecastFuture, locationFuture).wait;
 
     return WeatherBundle(
-      currentWeather: currentWeather,
-      forecastList: forecastList,
+      currentWeather: currentResult.data,
+      forecastList: forecastResult.data,
+      currentSource: currentResult.source,
+      forecastSource: forecastResult.source,
+      fetchedAt: currentResult.fetchedAt ?? forecastResult.fetchedAt,
       detailedLocation: locationMap['full'],
       shortLocation: locationMap['short'],
     );
   }
 
-  /// Simpan data cuaca ke cache
+  /// Simpan data cuaca ke cache.
+  /// [forecastList] hanya diteruskan jika tidak null dan tidak kosong.
   Future<void> saveWeatherToCache({
     required Map<String, dynamic> currentWeather,
-    required List<dynamic> forecastList,
+    List<dynamic>? forecastList,
   }) async {
     await _cacheService.saveWeatherData(
       currentWeather: currentWeather,
-      forecastList: forecastList,
+      forecastList: (forecastList != null && forecastList.isNotEmpty)
+          ? forecastList
+          : null,
     );
   }
 

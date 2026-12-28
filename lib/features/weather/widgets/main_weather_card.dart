@@ -9,6 +9,7 @@ class MainWeatherCard extends StatelessWidget {
   final String? detailedLocation;
   final bool isRealTimeGps;
   final VoidCallback? onRefresh;
+  final DateTime? fetchedAt;
 
   const MainWeatherCard({
     super.key,
@@ -16,7 +17,27 @@ class MainWeatherCard extends StatelessWidget {
     this.detailedLocation,
     this.isRealTimeGps = true,
     this.onRefresh,
+    this.fetchedAt,
   });
+
+  DateTime _resolveObservationDate() {
+    final dt = currentWeather['dt'];
+    if (dt is int) {
+      return DateTime.fromMillisecondsSinceEpoch(dt * 1000);
+    }
+    if (dt is num) {
+      return DateTime.fromMillisecondsSinceEpoch(dt.toInt() * 1000);
+    }
+    return fetchedAt ?? DateTime.now();
+  }
+
+  String _formatDate(DateTime date) {
+    try {
+      return DateFormat('EEEE, d MMMM yyyy', 'id_ID').format(date);
+    } catch (_) {
+      return DateFormat('EEEE, d MMMM yyyy').format(date);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -29,7 +50,7 @@ class MainWeatherCard extends StatelessWidget {
     if (main == null || weather == null) return const SizedBox();
     final weatherMain = weather['main'] as String?;
     final gradientColors = _getWeatherGradient(weatherMain);
-    final now = DateTime.now();
+    final observationDate = _resolveObservationDate();
 
     String locationText = detailedLocation?.isNotEmpty == true
         ? detailedLocation!
@@ -89,7 +110,7 @@ class MainWeatherCard extends StatelessWidget {
           const SizedBox(height: 8),
           // Date
           Text(
-            DateFormat('EEEE, d MMMM yyyy', 'id_ID').format(now),
+            _formatDate(observationDate),
             style: const TextStyle(color: Colors.white70, fontSize: 14),
           ),
           const SizedBox(height: 12),
@@ -153,12 +174,12 @@ class MainWeatherCard extends StatelessWidget {
               ),
               WeatherInfoItem(
                 icon: Icons.air,
-                value: '${currentWeather['wind']['speed']} m/s',
+                value: '${currentWeather['wind']?['speed'] ?? '-'} m/s',
                 label: 'Angin',
               ),
               WeatherInfoItem(
                 icon: Icons.thermostat,
-                value: '${main['feels_like'].toStringAsFixed(0)}°',
+                value: '${(main['feels_like'] as num?)?.toStringAsFixed(0) ?? '-'}°',
                 label: 'Terasa',
               ),
             ],

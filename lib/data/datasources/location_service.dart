@@ -6,13 +6,17 @@ class LocationService {
   // Timeout for requests
   static const Duration _timeout = Duration(seconds: 10);
 
+  final http.Client _client;
+
+  LocationService({http.Client? client}) : _client = client ?? http.Client();
+
   Future<Map<String, String>> getDetailedLocation(
       double lat, double lon) async {
     try {
       final url = Uri.parse(
           'https://nominatim.openstreetmap.org/reverse?format=json&lat=$lat&lon=$lon&addressdetails=1&accept-language=id');
 
-      final response = await http.get(url, headers: {
+      final response = await _client.get(url, headers: {
         'User-Agent': 'AgriNova/1.0',
       }).timeout(_timeout);
 

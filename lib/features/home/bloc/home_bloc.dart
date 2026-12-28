@@ -36,17 +36,18 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
     // Check if offline mode is enabled
     final offlineMode = _cacheService.getOfflineMode();
 
-    // Load dari cache dulu agar tampilan tidak kosong
-    final cachedState = _loadFromCache();
+    // Load dari cache dulu agar tampilan tidak kosong.
+    // Jangan tandai isOnline: false saat koneksi normal masih mengambil data live;
+    // indikator offline hanya aktif jika offlineMode aktif atau pengambilan data gagal.
+    final cachedState = _loadFromCache(isOnline: !offlineMode);
     if (cachedState != null) {
-      emit(cachedState.copyWith(isOnline: !offlineMode));
+      emit(cachedState);
     }
 
-    // Jika offline mode aktif, hanya gunakan cache
+    // Jika offline mode aktif, hanya gunakan cache atau tampilkan state unavailable
     if (offlineMode) {
       if (cachedState == null) {
-        emit(const HomeError(
-            message: 'Tidak ada data tersimpan. Hubungkan ke internet.'));
+        emit(_buildUnavailableState());
       }
       return;
     }
@@ -82,8 +83,24 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
     );
   }
 
+  /// Bangun state HomeLoaded ketika cuaca tidak tersedia dan cache kosong
+  HomeLoaded _buildUnavailableState() {
+    return HomeLoaded(
+      currentWeather: null,
+      forecastList: const [],
+      currentSource: WeatherDataSource.unavailable,
+      forecastSource: WeatherDataSource.unavailable,
+      detailedLocation: _weatherRepository.getCachedLocation(),
+      shortLocation: _weatherRepository.getCachedShortLocation(),
+      lastSyncTime: _weatherRepository.getCacheTime(),
+      isOnline: false,
+      alertMessage: null,
+      isRealTimeGps: false,
+    );
+  }
+
   /// Load data dari cache via repository
-  HomeLoaded? _loadFromCache() {
+  HomeLoaded? _loadFromCache({required bool isOnline}) {
     try {
       final cachedWeather = _cacheService.getCachedCurrentWeather();
       final cachedForecast = _cacheService.getCachedForecast();
@@ -97,10 +114,14 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
         return HomeLoaded(
           currentWeather: cachedWeather,
           forecastList: cachedForecast ?? [],
+          currentSource: WeatherDataSource.cached,
+          forecastSource: cachedForecast != null
+              ? WeatherDataSource.cached
+              : WeatherDataSource.unavailable,
           detailedLocation: cachedLocation,
           shortLocation: cachedShortLocation,
           lastSyncTime: cacheTime,
-          isOnline: false,
+          isOnline: isOnline,
           alertMessage: alertMessage,
         );
       }
@@ -121,8 +142,7 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
       if (fallbackState != null) {
         emit(fallbackState.copyWith(isOnline: false));
       } else {
-        emit(const HomeError(
-            message: 'Mode offline aktif. Tidak ada data tersimpan.'));
+        emit(_buildUnavailableState());
       }
       return;
     }
@@ -182,7 +202,7 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
         if (fallbackState != null) {
           emit(fallbackState.copyWith(isOnline: false));
         } else {
-          emit(const HomeError(message: 'Gagal mendapatkan lokasi.'));
+          emit(_buildUnavailableState());
         }
       }
     }
@@ -205,28 +225,46 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
       final forecastList = bundle.forecastList;
       final locationStr = bundle.detailedLocation;
       final shortLocationStr = bundle.shortLocation;
+      final isLiveCurrent =
+          bundle.currentSource == WeatherDataSource.live && current != null;
+      final isLiveForecast =
+          bundle.forecastSource == WeatherDataSource.live &&
+              forecastList.isNotEmpty;
 
-      // Save to cache via Repository — hanya jika data benar-benar dari API,
-      // bukan dari dummy fallback. Dummy data di-persist akan menyebabkan
-      // crash berulang karena schema tidak lengkap.
-      final isRealApiData = current.containsKey('coord') || current.containsKey('sys');
-      if (isRealApiData) {
+      // Save to cache via Repository — hanya simpan data yang benar-benar live dari API
+      if (isLiveCurrent) {
         await _weatherRepository.saveWeatherToCache(
           currentWeather: current,
-          forecastList: forecastList,
+          forecastList: isLiveForecast ? forecastList : null,
         );
       }
 
-      // Generate rekomendasi tanaman
-      final alertMessage = _generateRecommendation(current);
+      // Generate rekomendasi tanaman hanya jika data cuaca tersedia
+      final alertMessage =
+          (bundle.currentSource != WeatherDataSource.unavailable &&
+                  current != null)
+              ? _generateRecommendation(current)
+              : null;
+
+      final DateTime? lastSyncTime;
+      if (isLiveCurrent) {
+        lastSyncTime = bundle.fetchedAt ?? DateTime.now();
+      } else if (bundle.currentSource == WeatherDataSource.cached) {
+        lastSyncTime = bundle.fetchedAt ?? _weatherRepository.getCacheTime();
+      } else {
+        lastSyncTime = _weatherRepository.getCacheTime();
+      }
 
       emit(HomeLoaded(
         currentWeather: current,
         forecastList: forecastList,
+        currentSource: bundle.currentSource,
+        forecastSource: bundle.forecastSource,
         detailedLocation: locationStr ?? _weatherRepository.getCachedLocation(),
-        shortLocation: shortLocationStr ?? _weatherRepository.getCachedShortLocation(),
-        lastSyncTime: DateTime.now(),
-        isOnline: true,
+        shortLocation:
+            shortLocationStr ?? _weatherRepository.getCachedShortLocation(),
+        lastSyncTime: lastSyncTime,
+        isOnline: bundle.currentSource == WeatherDataSource.live,
         alertMessage: alertMessage,
         isRealTimeGps: lat != null && lon != null,
       ));
@@ -237,13 +275,11 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
         emit(fallbackState.copyWith(isOnline: false));
       } else {
         // Coba load dari cache sebagai last resort
-        final cachedState = _loadFromCache();
+        final cachedState = _loadFromCache(isOnline: false);
         if (cachedState != null) {
-          emit(cachedState.copyWith(isOnline: false));
+          emit(cachedState);
         } else {
-          emit(const HomeError(
-            message: 'Gagal memuat data. Periksa koneksi internet.',
-          ));
+          emit(_buildUnavailableState());
         }
       }
     }

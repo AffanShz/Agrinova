@@ -107,13 +107,16 @@ class CacheService {
 
   Box get _weatherBox => Hive.box(_weatherBoxName);
 
-  /// Save current weather and forecast to cache
+  /// Save current weather and optional forecast to cache.
+  /// Only updates forecastList when a non-empty live forecast is provided.
   Future<void> saveWeatherData({
     required Map<String, dynamic> currentWeather,
-    required List<dynamic> forecastList,
+    List<dynamic>? forecastList,
   }) async {
     await _weatherBox.put('currentWeather', currentWeather);
-    await _weatherBox.put('forecastList', forecastList);
+    if (forecastList != null && forecastList.isNotEmpty) {
+      await _weatherBox.put('forecastList', forecastList);
+    }
     await _weatherBox.put('lastUpdated', DateTime.now().toIso8601String());
   }
 

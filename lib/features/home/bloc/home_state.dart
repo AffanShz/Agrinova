@@ -24,11 +24,17 @@ class HomeLoading extends HomeState {
 
 /// State saat data berhasil dimuat
 class HomeLoaded extends HomeState {
-  /// Data cuaca saat ini dari API
-  final Map<String, dynamic> currentWeather;
+  /// Data cuaca saat ini dari API atau cache (null jika tidak tersedia)
+  final Map<String, dynamic>? currentWeather;
 
   /// List data forecast cuaca
   final List<dynamic> forecastList;
+
+  /// Sumber data cuaca saat ini (live, cached, unavailable)
+  final WeatherDataSource currentSource;
+
+  /// Sumber data prakiraan cuaca (live, cached, unavailable)
+  final WeatherDataSource forecastSource;
 
   /// Lokasi detail (alamat lengkap)
   final String? detailedLocation;
@@ -39,7 +45,7 @@ class HomeLoaded extends HomeState {
   /// Waktu terakhir data disinkronkan
   final DateTime? lastSyncTime;
 
-  /// Apakah saat ini online atau menggunakan cache
+  /// Apakah koneksi/mode online aktif (false jika mode offline aktif atau pengambilan data gagal)
   final bool isOnline;
 
   /// Pesan alert/rekomendasi tanaman berdasarkan cuaca
@@ -51,6 +57,8 @@ class HomeLoaded extends HomeState {
   const HomeLoaded({
     required this.currentWeather,
     required this.forecastList,
+    this.currentSource = WeatherDataSource.live,
+    this.forecastSource = WeatherDataSource.live,
     this.detailedLocation,
     this.shortLocation,
     this.lastSyncTime,
@@ -63,6 +71,8 @@ class HomeLoaded extends HomeState {
   List<Object?> get props => [
         currentWeather,
         forecastList,
+        currentSource,
+        forecastSource,
         detailedLocation,
         shortLocation,
         lastSyncTime,
@@ -75,6 +85,8 @@ class HomeLoaded extends HomeState {
   HomeLoaded copyWith({
     Map<String, dynamic>? currentWeather,
     List<dynamic>? forecastList,
+    WeatherDataSource? currentSource,
+    WeatherDataSource? forecastSource,
     String? detailedLocation,
     String? shortLocation,
     DateTime? lastSyncTime,
@@ -85,6 +97,8 @@ class HomeLoaded extends HomeState {
     return HomeLoaded(
       currentWeather: currentWeather ?? this.currentWeather,
       forecastList: forecastList ?? this.forecastList,
+      currentSource: currentSource ?? this.currentSource,
+      forecastSource: forecastSource ?? this.forecastSource,
       detailedLocation: detailedLocation ?? this.detailedLocation,
       shortLocation: shortLocation ?? this.shortLocation,
       lastSyncTime: lastSyncTime ?? this.lastSyncTime,

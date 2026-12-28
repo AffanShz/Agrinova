@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:agrinova/core/constants/colors.dart';
+import 'package:agrinova/data/repositories/weather_repository.dart';
 import 'package:agrinova/features/home/bloc/home_bloc.dart';
 import 'package:agrinova/features/home/widgets/forecast_list.dart';
 import 'package:agrinova/features/home/widgets/quick_access.dart';
@@ -72,7 +73,10 @@ class _HomeScreenState extends State<HomeScreen> {
         child: BlocConsumer<HomeBloc, HomeState>(
           listener: (context, state) {
             // Handle side effects: notifications dan snackbar
-            if (state is HomeLoaded && state.alertMessage != null) {
+            if (state is HomeLoaded &&
+                state.currentWeather != null &&
+                state.currentSource != WeatherDataSource.unavailable &&
+                state.alertMessage != null) {
               // Tampilkan notifikasi hanya sekali
               if (!_hasShownNotification) {
                 NotificationService().showNotification(
@@ -93,8 +97,11 @@ class _HomeScreenState extends State<HomeScreen> {
               );
             }
 
-            // Tampilkan toast saat offline — hanya sekali per sesi offline
-            if (state is HomeLoaded && !state.isOnline && !_hasShownOfflineSnackbar) {
+            // Tampilkan toast saat menampilkan cache — hanya sekali per sesi offline
+            if (state is HomeLoaded &&
+                !state.isOnline &&
+                state.currentSource == WeatherDataSource.cached &&
+                !_hasShownOfflineSnackbar) {
               _hasShownOfflineSnackbar = true;
               AppToast.show(
                 context,
@@ -179,46 +186,53 @@ class _HomeScreenState extends State<HomeScreen> {
               CustomAppBar(
                 lastSyncTime: state.lastSyncTime,
                 isOnline: state.isOnline,
+                dataSource: state.currentSource,
               ),
               const SizedBox(height: 20),
-              ScaleOnPress(
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    AppPageRoute(page: const WeatherDetailScreen()),
-                  );
-                },
-                scaleTo: 0.98,
-                child: HomeWeatherCard(
-                  currentWeather: state.currentWeather,
-                  shortLocation: state.shortLocation,
-                  isRealTimeGps: state.isRealTimeGps,
-                  onRefresh: () {
-                    context.read<HomeBloc>().add(RefreshHomeData());
+              if (state.currentWeather != null) ...[
+                ScaleOnPress(
+                  onTap: () {
+                    Navigator.push(
+                      context,
+                      AppPageRoute(page: const WeatherDetailScreen()),
+                    );
                   },
+                  scaleTo: 0.98,
+                  child: HomeWeatherCard(
+                    currentWeather: state.currentWeather!,
+                    shortLocation: state.shortLocation,
+                    isRealTimeGps: state.isRealTimeGps,
+                    onRefresh: () {
+                      context.read<HomeBloc>().add(RefreshHomeData());
+                    },
+                  ),
                 ),
-              ),
-              const SizedBox(height: 20),
+                const SizedBox(height: 20),
 
-              // Widget Alert (Rekomendasi Tanaman)
-              if (state.alertMessage != null) ...[
-                WeatherAlert(message: state.alertMessage!),
+                // Widget Alert (Rekomendasi Tanaman)
+                if (state.alertMessage != null) ...[
+                  WeatherAlert(message: state.alertMessage!),
+                  const SizedBox(height: 20),
+                ],
+              ] else ...[
+                _buildUnavailableWeatherCard(context),
                 const SizedBox(height: 20),
               ],
 
-              SectionHeader(
-                title: 'home.weather_label'.tr(),
-                onActionTap: () {
-                  Navigator.push(
-                    context,
-                    AppPageRoute(page: const WeatherDetailScreen()),
-                  );
-                },
-              ),
-              const SizedBox(height: 20),
-              ForecastList(forecastData: state.forecastList),
-
-              const SizedBox(height: 20),
+              if (state.forecastList.isNotEmpty) ...[
+                SectionHeader(
+                  title: 'home.weather_label'.tr(),
+                  onActionTap: () {
+                    Navigator.push(
+                      context,
+                      AppPageRoute(page: const WeatherDetailScreen()),
+                    );
+                  },
+                ),
+                const SizedBox(height: 20),
+                ForecastList(forecastData: state.forecastList),
+                const SizedBox(height: 20),
+              ],
 
               SectionHeader(
                 title: 'home.menu_tips'.tr(),
@@ -236,6 +250,59 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildUnavailableWeatherCard(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade100,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: Colors.grey.shade300),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.cloud_off,
+            size: 40,
+            color: Colors.blueGrey.shade500,
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'home.weather_unavailable_title'.tr(),
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w600,
+              color: Colors.black87,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'home.weather_unavailable_desc'.tr(),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13,
+              color: Colors.grey.shade700,
+            ),
+          ),
+          const SizedBox(height: 14),
+          ElevatedButton.icon(
+            onPressed: () {
+              context.read<HomeBloc>().add(LoadHomeData());
+            },
+            icon: const Icon(Icons.refresh, size: 18),
+            label: Text('common.retry'.tr()),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.primaryGreen,
+              foregroundColor: Colors.white,
+            ),
+          ),
+        ],
       ),
     );
   }

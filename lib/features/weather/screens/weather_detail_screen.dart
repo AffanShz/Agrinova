@@ -8,7 +8,9 @@ import 'package:agrinova/core/services/cache_service.dart';
 import 'package:agrinova/features/weather/widgets/weather_widgets.dart';
 
 class WeatherDetailScreen extends StatefulWidget {
-  const WeatherDetailScreen({super.key});
+  final CacheService? cacheService;
+
+  const WeatherDetailScreen({super.key, this.cacheService});
 
   @override
   State<WeatherDetailScreen> createState() => _WeatherDetailScreenState();
@@ -16,6 +18,7 @@ class WeatherDetailScreen extends StatefulWidget {
 
 class _WeatherDetailScreenState extends State<WeatherDetailScreen> {
   late final WeatherRepository _weatherRepository;
+  late final CacheService _cacheService;
   bool _isRepositoryInitialized = false;
 
   bool isLoading = true;
@@ -23,12 +26,15 @@ class _WeatherDetailScreenState extends State<WeatherDetailScreen> {
   Map<String, dynamic>? currentWeather;
   List<dynamic> forecastList = [];
   String? detailedLocation;
+  WeatherDataSource dataSource = WeatherDataSource.unavailable;
+  DateTime? fetchedAt;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (!_isRepositoryInitialized) {
       _weatherRepository = context.read<WeatherRepository>();
+      _cacheService = widget.cacheService ?? CacheService();
       _loadData();
       _isRepositoryInitialized = true;
     }
@@ -40,26 +46,42 @@ class _WeatherDetailScreenState extends State<WeatherDetailScreen> {
   }
 
   Future<void> _loadData() async {
-    final offlineMode = CacheService().getOfflineMode();
+    final offlineMode = _cacheService.getOfflineMode();
     if (offlineMode) {
-      _loadFromCache();
+      _loadFromCache(isOfflineOnly: true);
       return;
     }
 
-    _loadFromCache();
+    _loadFromCache(isOfflineOnly: false);
     await _fetchWeatherData();
   }
 
-  void _loadFromCache() {
-    final cachedWeather = CacheService().getCachedCurrentWeather();
-    final cachedForecast = CacheService().getCachedForecast();
-    final cachedLocation = CacheService().getCachedDetailedLocation();
+  void _loadFromCache({bool isOfflineOnly = true}) {
+    final cachedWeather = _cacheService.getCachedCurrentWeather();
+    final cachedForecast = _cacheService.getCachedForecast();
+    final cachedLocation = _cacheService.getCachedDetailedLocation();
+    final cacheTime = _cacheService.getWeatherCacheTime();
 
-    if (cachedWeather != null && mounted) {
+    if (!mounted) return;
+
+    if (cachedWeather != null) {
       setState(() {
         currentWeather = cachedWeather;
         forecastList = cachedForecast ?? [];
         detailedLocation = cachedLocation;
+        dataSource = WeatherDataSource.cached;
+        fetchedAt = cacheTime;
+        errorMessage = "";
+        isLoading = false;
+      });
+    } else if (isOfflineOnly) {
+      setState(() {
+        currentWeather = null;
+        forecastList = [];
+        detailedLocation = cachedLocation;
+        dataSource = WeatherDataSource.unavailable;
+        fetchedAt = null;
+        errorMessage = 'weather.offline_no_cache'.tr();
         isLoading = false;
       });
     }
@@ -77,7 +99,7 @@ class _WeatherDetailScreenState extends State<WeatherDetailScreen> {
       double? lat;
       double? lon;
 
-      final cachedCoords = CacheService().getCachedCoordinates();
+      final cachedCoords = _cacheService.getCachedCoordinates();
       if (cachedCoords != null) {
         lat = cachedCoords['latitude'];
         lon = cachedCoords['longitude'];
@@ -117,19 +139,33 @@ class _WeatherDetailScreenState extends State<WeatherDetailScreen> {
       );
 
       if (mounted) {
-        setState(() {
-          currentWeather = bundle.currentWeather;
-          forecastList = bundle.forecastList;
-          detailedLocation =
-              bundle.detailedLocation ?? _weatherRepository.getCachedLocation();
-          isLoading = false;
-          errorMessage = "";
-        });
+        if (bundle.currentWeather != null) {
+          setState(() {
+            currentWeather = bundle.currentWeather;
+            forecastList = bundle.forecastList;
+            detailedLocation =
+                bundle.detailedLocation ?? _weatherRepository.getCachedLocation();
+            dataSource = bundle.currentSource;
+            fetchedAt = bundle.fetchedAt;
+            isLoading = false;
+            errorMessage = "";
+          });
+        } else {
+          setState(() {
+            if (currentWeather == null) {
+              dataSource = WeatherDataSource.unavailable;
+              fetchedAt = null;
+              errorMessage = 'weather.load_error'.tr();
+            }
+            isLoading = false;
+          });
+        }
       }
     } catch (e) {
       debugPrint("Weather fetch error: $e");
       if (currentWeather == null && mounted) {
         setState(() {
+          dataSource = WeatherDataSource.unavailable;
           errorMessage = "weather.load_error".tr();
           isLoading = false;
         });
@@ -141,17 +177,28 @@ class _WeatherDetailScreenState extends State<WeatherDetailScreen> {
     }
   }
 
+  DateTime _resolveObservationDate(Map<String, dynamic> weather) {
+    final dt = weather['dt'];
+    if (dt is int) {
+      return DateTime.fromMillisecondsSinceEpoch(dt * 1000);
+    }
+    if (dt is num) {
+      return DateTime.fromMillisecondsSinceEpoch(dt.toInt() * 1000);
+    }
+    return fetchedAt ?? DateTime.now();
+  }
+
   List<Map<String, dynamic>> _getDailyForecast() {
     Map<String, Map<String, dynamic>> dailyData = {};
-    final now = DateTime.now();
-    final todayKey = DateFormat('yyyy-MM-dd').format(now);
 
-    // 1. Add today from currentWeather data (if available)
+    // 1. Add observation day from currentWeather data (if available)
     if (currentWeather != null) {
+      final observationDate = _resolveObservationDate(currentWeather!);
+      final observationKey = DateFormat('yyyy-MM-dd').format(observationDate);
       final main = currentWeather!['main'];
       final weather = currentWeather!['weather'][0];
-      dailyData[todayKey] = {
-        'date': now,
+      dailyData[observationKey] = {
+        'date': observationDate,
         'minTemp': (main['temp_min'] as num?)?.toDouble() ??
             (main['temp'] as num).toDouble(),
         'maxTemp': (main['temp_max'] as num?)?.toDouble() ??
@@ -210,6 +257,14 @@ class _WeatherDetailScreenState extends State<WeatherDetailScreen> {
     return sortedDays.map((e) => e.value).take(7).toList();
   }
 
+  String _formatCacheTimestamp(DateTime time) {
+    try {
+      return DateFormat('d MMM yyyy, HH:mm', 'id_ID').format(time);
+    } catch (_) {
+      return DateFormat('d MMM yyyy, HH:mm').format(time);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -220,7 +275,7 @@ class _WeatherDetailScreenState extends State<WeatherDetailScreen> {
           IconButton(
             icon: const Icon(Icons.refresh),
             onPressed: () {
-              if (!CacheService().getOfflineMode()) {
+              if (!_cacheService.getOfflineMode()) {
                 _fetchWeatherData();
               }
             },
@@ -231,28 +286,64 @@ class _WeatherDetailScreenState extends State<WeatherDetailScreen> {
           ? const Center(child: CircularProgressIndicator())
           : errorMessage.isNotEmpty && currentWeather == null
               ? Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(Icons.cloud_off, size: 64, color: Colors.grey),
-                      const SizedBox(height: 16),
-                      Text(errorMessage, textAlign: TextAlign.center),
-                      const SizedBox(height: 16),
-                      ElevatedButton(
-                        onPressed: _loadData,
-                        child: Text('common.retry'.tr()),
-                      ),
-                    ],
+                  child: Padding(
+                    padding: const EdgeInsets.all(24.0),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.cloud_off, size: 64, color: Colors.grey),
+                        const SizedBox(height: 16),
+                        Text(errorMessage, textAlign: TextAlign.center),
+                        const SizedBox(height: 16),
+                        ElevatedButton(
+                          onPressed: _loadData,
+                          child: Text('common.retry'.tr()),
+                        ),
+                      ],
+                    ),
                   ),
                 )
               : RefreshIndicator(
                   onRefresh: () async {
-                    if (!CacheService().getOfflineMode()) {
+                    if (!_cacheService.getOfflineMode()) {
                       await _fetchWeatherData();
                     }
                   },
                   child: _buildContent(),
                 ),
+    );
+  }
+
+  Widget _buildOfflineFreshnessBanner() {
+    final bannerText = fetchedAt != null
+        ? 'weather.cached_banner'.tr(args: [_formatCacheTimestamp(fetchedAt!)])
+        : 'weather.cached_banner_unknown'.tr();
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.amber.shade100,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.amber.shade700),
+      ),
+      child: Row(
+        children: [
+          Icon(Icons.cloud_off, color: Colors.amber.shade900, size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              bannerText,
+              style: TextStyle(
+                color: Colors.amber.shade900,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -265,10 +356,13 @@ class _WeatherDetailScreenState extends State<WeatherDetailScreen> {
         padding: const EdgeInsets.all(16.0),
         child: Column(
           children: [
+            if (dataSource == WeatherDataSource.cached)
+              _buildOfflineFreshnessBanner(),
             // Main Weather Card (extracted widget)
             MainWeatherCard(
               currentWeather: currentWeather!,
               detailedLocation: detailedLocation,
+              fetchedAt: fetchedAt,
             ),
             const SizedBox(height: 24),
             // Hourly Forecast Section
