@@ -58,5 +58,19 @@ void main() {
 
       await subscription.cancel();
     });
+
+    test('getRecommendedDrugsForTesting uses DrugRepository and preserves organik and peringatan', () async {
+      final recommended = await scannerBloc.getRecommendedDrugsForTesting(
+        plantType: 'Tomat',
+        finalLabel: 'Ulat grayak (Spodoptera litura)',
+        searchName: 'Ulat grayak',
+        rawLabel: 'Ulat grayak',
+      );
+
+      expect(recommended, isNotEmpty);
+      final organicMatch = recommended.firstWhere((d) => d['id'] == 'ORG-001');
+      expect(organicMatch['organik'], isTrue);
+      expect((organicMatch['peringatan'] as String).trim(), isNotEmpty);
+    });
   });
 }

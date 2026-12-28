@@ -226,17 +226,37 @@ class CacheService {
 
   // ==================== DRUGS CACHE ====================
 
+  static const String _drugsVersionKey = 'drugsCatalogVersion';
+
   Box get _drugsBox => Hive.box(_drugsBoxName);
 
   /// Save drugs list to cache
-  Future<void> saveDrugsData(List<Map<String, dynamic>> drugs) async {
+  Future<void> saveDrugsData(
+    List<Map<String, dynamic>> drugs, {
+    int? catalogVersion,
+  }) async {
     await _drugsBox.put('drugs', drugs);
     await _drugsBox.put('drugsLastUpdated', DateTime.now().toIso8601String());
+    if (catalogVersion != null) {
+      await _drugsBox.put(_drugsVersionKey, catalogVersion);
+    }
   }
 
-  /// Get cached drugs list
-  List<Map<String, dynamic>>? getCachedDrugs() {
-    return _safeListOfMap(_drugsBox.get('drugs')) ?? _safeListOfMap(_tipsBox.get('drugs'));
+  /// Get cached drugs catalog version (null for legacy unversioned caches)
+  int? getCachedDrugsVersion() {
+    final version = _drugsBox.get(_drugsVersionKey);
+    return version is int ? version : null;
+  }
+
+  /// Get cached drugs list.
+  /// Returns null if [expectedVersion] is provided and does not match the cached version.
+  List<Map<String, dynamic>>? getCachedDrugs({int? expectedVersion}) {
+    if (expectedVersion != null &&
+        getCachedDrugsVersion() != expectedVersion) {
+      return null;
+    }
+    return _safeListOfMap(_drugsBox.get('drugs')) ??
+        _safeListOfMap(_tipsBox.get('drugs'));
   }
 
   /// Safe-convert nilai Hive ke List<Map<String, dynamic>>.

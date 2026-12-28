@@ -8,6 +8,14 @@ class DrugDetailScreen extends StatefulWidget {
   final Map<String, dynamic> drug;
   const DrugDetailScreen({super.key, required this.drug});
 
+  /// Menentukan apakah peringatan tergolong bahaya tinggi (mis. SANGAT TOKSIK / DILARANG).
+  static bool isSevereWarning(String warning) {
+    final upper = warning.toUpperCase();
+    return upper.contains('SANGAT TOKSIK') ||
+        upper.contains('DILARANG') ||
+        upper.contains('SANGAT BERBAHAYA');
+  }
+
   @override
   State<DrugDetailScreen> createState() => _DrugDetailScreenState();
 }
@@ -18,6 +26,15 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
   /// Nama obat — dukung dua bentuk data: 'nama' (katalog) & 'nama_obat' (rekomendasi scanner).
   String get _drugName =>
       _safeString(widget.drug['nama'], fallback: _safeString(widget.drug['nama_obat']));
+
+  /// Teks peringatan keamanan dari katalog, null jika kosong atau hanya '-'.
+  String? get _warningText {
+    final raw = widget.drug['peringatan'];
+    if (raw == null) return null;
+    final text = raw.toString().trim();
+    if (text.isEmpty || text == '-') return null;
+    return text;
+  }
 
   /// Link pembelian dari JSON (mis. hyperlink Shopee). Null jika tidak tersedia.
   String? get _purchaseUrl {
@@ -62,8 +79,9 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final drug = widget.drug;
-    final isOrganik = drug['organik'] as bool? ?? false;
     final categoryLabel = _safeString(drug['kategori']);
+    final isOrganik =
+        drug['organik'] == true || categoryLabel.toLowerCase() == 'organik';
     final imageUrl = _safeString(drug['gambar_url'], fallback: _placeholderImageForCategory(categoryLabel));
 
     return Scaffold(
@@ -250,35 +268,41 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
                   const SizedBox(height: 20),
 
                   // Quick Info Cards
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _buildInfoCard(
-                          icon: Icons.local_pharmacy_outlined,
-                          title: 'Bahan Aktif',
-                          value: (drug['bahan_aktif'] != null && drug['bahan_aktif'].toString().isNotEmpty)
-                              ? drug['bahan_aktif'].toString().split(',')[0].trim()
-                              : '-',
-                          color: Colors.blue,
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: _buildInfoCard(
+                            icon: Icons.local_pharmacy_outlined,
+                            title: 'Bahan Aktif',
+                            value: _safeString(drug['bahan_aktif']),
+                            color: Colors.blue,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: _buildInfoCard(
-                          icon: Icons.format_list_bulleted,
-                          title: 'Dosis',
-                          value: (drug['dosis'] != null && drug['dosis'].toString().isNotEmpty)
-                              ? drug['dosis'].toString().split('per')[0].trim()
-                              : '-',
-                          color: Colors.orange,
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _buildInfoCard(
+                            icon: Icons.format_list_bulleted,
+                            title: 'Dosis',
+                            value: (drug['dosis'] != null && drug['dosis'].toString().isNotEmpty)
+                                ? drug['dosis'].toString().split('per')[0].trim()
+                                : '-',
+                            color: Colors.orange,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 24),
+                  if (_warningText != null) ...[
+                    const SizedBox(height: 16),
+                    _buildSafetyWarningCard(_warningText!),
+                  ],
+                  const SizedBox(height: 20),
 
                   // Tab Navigation
                   Container(
+                    key: const Key('drug_detail_tab_bar'),
                     decoration: BoxDecoration(
                       border: Border(
                         bottom: BorderSide(color: Colors.grey.shade200),
@@ -305,12 +329,103 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
     );
   }
 
-  /// Bottom bar dengan tombol beli obat (hyperlink ke link_pembelian).
+  /// Kartu peringatan keamanan yang tampil di atas tab detail produk.
+  Widget _buildSafetyWarningCard(String warning) {
+    final isSevere = DrugDetailScreen.isSevereWarning(warning);
+    final bgColor = isSevere ? Colors.red.shade50 : const Color(0xFFFFF8E1);
+    final borderColor = isSevere ? Colors.red.shade400 : Colors.amber.shade400;
+    final titleColor = isSevere ? Colors.red.shade900 : Colors.orange.shade900;
+    final bodyColor = isSevere ? Colors.red.shade900 : const Color(0xFF4E342E);
+
+    return Container(
+      key: const Key('drug_safety_warning_card'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: bgColor,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: borderColor,
+          width: isSevere ? 1.5 : 1.2,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: isSevere
+                      ? Colors.red.shade700
+                      : Colors.orange.shade100,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Icon(
+                  isSevere
+                      ? Icons.warning_rounded
+                      : Icons.warning_amber_rounded,
+                  size: 18,
+                  color: isSevere ? Colors.white : Colors.orange.shade800,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  isSevere
+                      ? 'Peringatan Bahaya Tinggi'
+                      : 'Peringatan Keamanan',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                    color: titleColor,
+                  ),
+                ),
+              ),
+              if (isSevere)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.red.shade700,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: const Text(
+                    'BAHAYA',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(
+            warning,
+            style: TextStyle(
+              fontSize: 13.5,
+              color: bodyColor,
+              height: 1.5,
+              fontWeight: isSevere ? FontWeight.w500 : FontWeight.w400,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Bottom bar dengan pengingat verifikasi label/PPL dan tombol beli obat (hyperlink ke link_pembelian).
   Widget _buildBuyBar() {
     return SafeArea(
       top: false,
       child: Container(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
         decoration: BoxDecoration(
           color: Colors.white,
           boxShadow: [
@@ -321,25 +436,55 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
             ),
           ],
         ),
-        child: SizedBox(
-          width: double.infinity,
-          child: ElevatedButton.icon(
-            onPressed: _openPurchaseLink,
-            icon: const Icon(Icons.shopping_cart_outlined, size: 20),
-            label: const Text(
-              'Beli Obat',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              key: const Key('buy_bar_safety_disclaimer'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.verified_user_outlined,
+                  size: 14,
+                  color: Colors.grey[700],
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Periksa label kemasan fisik dan konsultasikan dengan PPL setempat sebelum aplikasi.',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: Colors.grey[700],
+                      height: 1.3,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
             ),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.primaryGreen,
-              foregroundColor: Colors.white,
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: _openPurchaseLink,
+                icon: const Icon(Icons.shopping_cart_outlined, size: 20),
+                label: const Text(
+                  'Beli Obat',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: AppColors.primaryGreen,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  elevation: 0,
+                ),
               ),
-              elevation: 0,
             ),
-          ),
+          ],
         ),
       ),
     );
@@ -388,7 +533,7 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
           const SizedBox(height: 4),
           Text(
             value,
-            maxLines: 2,
+            maxLines: 3,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
               color: Colors.black87,

@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:intl/intl.dart';
@@ -10,6 +9,7 @@ import 'package:agrinova/core/constants/colors.dart';
 import 'package:agrinova/features/chatbot/widgets/recommended_drugs_list.dart';
 import 'package:agrinova/data/models/chat_message.dart';
 import 'package:agrinova/data/repositories/calendar_repository.dart';
+import 'package:agrinova/data/repositories/drug_repository.dart';
 import 'package:agrinova/features/calendar/bloc/calendar_bloc.dart';
 import 'package:agrinova/features/calendar/screens/calendar_screen.dart';
 import 'package:agrinova/features/chatbot/bloc/chatbot_bloc.dart';
@@ -20,15 +20,24 @@ import 'package:agrinova/features/weather/screens/weather_detail_screen.dart';
 class DrugCatalogLoader {
   static List<Map<String, dynamic>>? _cachedCatalog;
 
-  static Future<List<Map<String, dynamic>>> loadCatalog() async {
-    if (_cachedCatalog != null) return _cachedCatalog!;
-    try {
-      final jsonString =
-          await rootBundle.loadString('katalog_obat_tanaman.json');
-      final data = jsonDecode(jsonString) as List<dynamic>;
-      _cachedCatalog =
-          data.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+  @visibleForTesting
+  static void clearCache() {
+    _cachedCatalog = null;
+  }
+
+  static Future<List<Map<String, dynamic>>> loadCatalog({
+    DrugRepository? drugRepository,
+  }) async {
+    if (_cachedCatalog != null && drugRepository == null) {
       return _cachedCatalog!;
+    }
+    try {
+      final repo = drugRepository ?? DrugRepository();
+      final drugs = await repo.fetchDrugs();
+      if (drugRepository == null) {
+        _cachedCatalog = drugs;
+      }
+      return drugs;
     } catch (e) {
       debugPrint('ChatBubble: Failed to load drug catalog: $e');
       return [];
@@ -1216,7 +1225,9 @@ class ChatBubble extends StatelessWidget {
 
                     // Render FutureBuilder untuk Produk Obat Rekomendasi
                     FutureBuilder<List<Map<String, dynamic>>>(
-                      future: DrugCatalogLoader.loadCatalog(),
+                      future: DrugCatalogLoader.loadCatalog(
+                        drugRepository: _tryReadDrugRepository(context),
+                      ),
                       builder: (context, snapshot) {
                         if (!snapshot.hasData || snapshot.data!.isEmpty) {
                           return const SizedBox.shrink();
@@ -1240,6 +1251,14 @@ class ChatBubble extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  DrugRepository? _tryReadDrugRepository(BuildContext context) {
+    try {
+      return context.read<DrugRepository>();
+    } catch (_) {
+      return null;
+    }
   }
 
   Widget _buildTypingIndicator() {

@@ -1,6 +1,4 @@
 import 'dart:io';
-import 'dart:convert';
-import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
@@ -8,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../data/datasources/pest_scanner_service.dart';
 import '../../../data/datasources/pest_services.dart';
 import '../../../data/datasources/local_onnx_service.dart';
+import '../../../data/repositories/drug_repository.dart';
 import 'scanner_event.dart';
 import 'scanner_state.dart';
 
@@ -16,13 +15,16 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
   final PestScannerService _scannerService = PestScannerService();
   final PestService _pestService = PestService();
   final LocalOnnxService _localOnnxService = LocalOnnxService();
+  final DrugRepository _drugRepository;
 
   /// Hanya 3 jenis tanaman yang didukung model penyakit.
   static const List<String> supportedPlants = ['Tomat', 'Padi', 'Teh'];
 
   String _currentPlantType = 'Tomat';
 
-  ScannerBloc() : super(const ScannerInitial()) {
+  ScannerBloc({DrugRepository? drugRepository})
+      : _drugRepository = drugRepository ?? DrugRepository(),
+        super(const ScannerInitial()) {
     on<ScanWithSelectedPlant>(_onScanWithSelectedPlant);
     on<ScanWithAutoDetect>(_onScanWithAutoDetect);
     on<ScanWithLocalOnnx>(_onScanWithLocalOnnx);
@@ -357,6 +359,20 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     }
   }
 
+  @visibleForTesting
+  Future<List<Map<String, dynamic>>> getRecommendedDrugsForTesting({
+    required String plantType,
+    required String finalLabel,
+    required String searchName,
+    required String rawLabel,
+  }) =>
+      _getRecommendedDrugs(
+        plantType: plantType,
+        finalLabel: finalLabel,
+        searchName: searchName,
+        rawLabel: rawLabel,
+      );
+
   Future<List<Map<String, dynamic>>> _getRecommendedDrugs({
     required String plantType,
     required String finalLabel,
@@ -369,9 +385,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     }
 
     try {
-      final jsonString =
-          await rootBundle.loadString('katalog_obat_tanaman.json');
-      final data = jsonDecode(jsonString) as List<dynamic>;
+      final data = await _drugRepository.fetchDrugs();
 
       final qPlant = plantType.toLowerCase();
       final qDisease = finalLabel.toLowerCase();
@@ -379,7 +393,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       final qRawLabel = rawLabel.toLowerCase();
 
       for (final item in data) {
-        final drug = Map<String, dynamic>.from(item as Map<String, dynamic>);
+        final drug = Map<String, dynamic>.from(item);
         final sasaranRaw = drug['sasaran'];
         final tanamanRaw = drug['tanaman'];
 
@@ -422,7 +436,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
 
       if (recommendedDrugs.isEmpty) {
         for (final item in data) {
-          final drug = Map<String, dynamic>.from(item as Map<String, dynamic>);
+          final drug = Map<String, dynamic>.from(item);
           final tanamanRaw = drug['tanaman'];
           bool matchPlant = false;
           if (tanamanRaw is List) {
