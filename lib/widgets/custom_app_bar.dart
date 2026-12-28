@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:agrinova/core/constants/colors.dart';
 import 'package:agrinova/core/services/cache_service.dart';
+import 'package:agrinova/data/repositories/weather_repository.dart';
 import 'package:agrinova/features/notifications/screens/notification_history_screen.dart';
 import 'package:agrinova/features/premium/screens/purchase_premium_screen.dart';
 import 'package:agrinova/core/services/app_logger.dart';
@@ -12,11 +13,13 @@ import 'package:agrinova/core/services/app_logger.dart';
 class CustomAppBar extends StatefulWidget {
   final DateTime? lastSyncTime;
   final bool isOnline;
+  final WeatherDataSource? dataSource;
 
   const CustomAppBar({
     super.key,
     this.lastSyncTime,
     this.isOnline = true,
+    this.dataSource,
   });
 
   @override
@@ -270,41 +273,58 @@ class _CustomAppBarState extends State<CustomAppBar> {
           ),
         ),
         // Sync Status Bar
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(
-            color: widget.isOnline
-                ? AppColors.primaryGreen
-                : AppColors.primaryGreen.withAlpha(200),
-            borderRadius: BorderRadius.circular(24),
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                widget.isOnline ? Icons.cloud_done : Icons.cloud_off,
-                color: Colors.white,
-                size: 18,
+        Builder(
+          builder: (context) {
+            final effectiveSource = widget.dataSource ??
+                (widget.isOnline
+                    ? WeatherDataSource.live
+                    : WeatherDataSource.cached);
+            final bool isLive =
+                widget.isOnline && effectiveSource == WeatherDataSource.live;
+            final Color barColor;
+            if (isLive) {
+              barColor = AppColors.primaryGreen;
+            } else if (effectiveSource == WeatherDataSource.unavailable) {
+              barColor = Colors.blueGrey.shade700;
+            } else {
+              barColor = const Color(0xFFD97706);
+            }
+
+            return Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                color: barColor,
+                borderRadius: BorderRadius.circular(24),
               ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  widget.isOnline
-                      ? 'home.sync_online'.tr(args: [_formatLastSync()])
-                      : 'home.sync_offline'.tr(args: [_formatLastSync()]),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    isLive ? Icons.cloud_done : Icons.cloud_off,
                     color: Colors.white,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
+                    size: 18,
                   ),
-                ),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      isLive
+                          ? 'home.sync_online'.tr(args: [_formatLastSync()])
+                          : 'home.sync_offline'.tr(args: [_formatLastSync()]),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ],
-          ),
+            );
+          },
         ),
       ],
     );

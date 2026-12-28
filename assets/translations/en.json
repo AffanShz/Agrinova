@@ -24,7 +24,9 @@
         "sync_online": "Online – Last data: {}",
         "sync_offline": "Offline Mode – Last data: {}",
         "cache_message": "Showing cached data",
-        "see_all": "See All"
+        "see_all": "See All",
+        "weather_unavailable_title": "Weather data not yet available",
+        "weather_unavailable_desc": "Check your internet connection and try again to load the latest weather information."
     },
     "settings": {
         "title": "Settings",
@@ -93,7 +95,10 @@
     },
     "weather": {
         "detail_title": "Weather Detail",
-        "load_error": "Failed to load weather data. Check internet connection."
+        "load_error": "Failed to load weather data. Check internet connection.",
+        "offline_no_cache": "Offline mode is active and no cached weather data is available.",
+        "cached_banner": "Showing offline weather data (last updated: {})",
+        "cached_banner_unknown": "Showing offline weather data"
     },
     "tips": {
         "title": "Farming Tips",
