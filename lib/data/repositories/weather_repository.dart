@@ -3,6 +3,21 @@ import 'package:agrinova/data/datasources/weather_service.dart';
 import 'package:agrinova/data/datasources/location_service.dart';
 import 'package:agrinova/core/services/cache_service.dart';
 
+/// Hasil gabungan fetch paralel cuaca saat ini, prakiraan, dan lokasi detail
+class WeatherBundle {
+  final Map<String, dynamic> currentWeather;
+  final List<dynamic> forecastList;
+  final String? detailedLocation;
+  final String? shortLocation;
+
+  const WeatherBundle({
+    required this.currentWeather,
+    required this.forecastList,
+    this.detailedLocation,
+    this.shortLocation,
+  });
+}
+
 /// Repository untuk mengelola data Cuaca
 /// Abstraksi antara BLoC dan datasource (API/Cache)
 class WeatherRepository {
@@ -219,6 +234,32 @@ class WeatherRepository {
         'short': cachedShort,
       };
     }
+  }
+
+  /// Fetch cuaca saat ini, prakiraan, dan lokasi detail secara paralel
+  /// untuk memangkas waktu tunggu jaringan. Setiap endpoint tetap mengisolasi
+  /// error dan menerapkan fallback cache/dummy masing-masing.
+  Future<WeatherBundle> fetchWeatherBundle({
+    double? lat,
+    double? lon,
+  }) async {
+    final currentFuture = fetchCurrentWeather(lat: lat, lon: lon);
+    final forecastFuture = fetchForecast(lat: lat, lon: lon);
+    final locationFuture = (lat != null && lon != null)
+        ? fetchDetailedLocation(lat, lon)
+        : Future<Map<String, String?>>.value(
+            const {'full': null, 'short': null},
+          );
+
+    final (currentWeather, forecastList, locationMap) =
+        await (currentFuture, forecastFuture, locationFuture).wait;
+
+    return WeatherBundle(
+      currentWeather: currentWeather,
+      forecastList: forecastList,
+      detailedLocation: locationMap['full'],
+      shortLocation: locationMap['short'],
+    );
   }
 
   /// Simpan data cuaca ke cache
