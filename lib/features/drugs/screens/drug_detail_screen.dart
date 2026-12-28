@@ -8,12 +8,36 @@ class DrugDetailScreen extends StatefulWidget {
   final Map<String, dynamic> drug;
   const DrugDetailScreen({super.key, required this.drug});
 
-  /// Menentukan apakah peringatan tergolong bahaya tinggi (mis. SANGAT TOKSIK / DILARANG).
+  /// Menentukan apakah peringatan tergolong bahaya tinggi (mis. SANGAT TOKSIK,
+  /// DILARANG, SANGAT BERBAHAYA, atau toksik/berbahaya bagi manusia/mamalia).
   static bool isSevereWarning(String warning) {
     final upper = warning.toUpperCase();
-    return upper.contains('SANGAT TOKSIK') ||
+    if (upper.contains('SANGAT TOKSIK') ||
         upper.contains('DILARANG') ||
-        upper.contains('SANGAT BERBAHAYA');
+        upper.contains('SANGAT BERBAHAYA')) {
+      return true;
+    }
+
+    final clauses = upper.split(RegExp(r'[.;!?\n]+'));
+    for (final rawClause in clauses) {
+      final clause = rawClause.trim();
+      if (clause.isEmpty) continue;
+
+      final isNegatedOrSafe = clause.contains('TIDAK BERBAHAYA') ||
+          clause.contains('TIDAK TOKSIK') ||
+          clause.contains('AMAN BAGI');
+      if (isNegatedOrSafe) continue;
+
+      final expressesDanger =
+          RegExp(r'\b(TOKSIK|BERBAHAYA)\b').hasMatch(clause);
+      final targetsHumanOrMammal =
+          RegExp(r'\b(MANUSIA|MAMALIA)\b').hasMatch(clause);
+      if (expressesDanger && targetsHumanOrMammal) {
+        return true;
+      }
+    }
+
+    return false;
   }
 
   @override
@@ -452,7 +476,7 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'Periksa label kemasan fisik dan konsultasikan dengan PPL setempat sebelum aplikasi.',
+                    'Periksa label kemasan fisik dan konsultasikan dengan PPL setempat sebelum digunakan.',
                     style: TextStyle(
                       fontSize: 11.5,
                       color: Colors.grey[700],

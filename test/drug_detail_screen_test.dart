@@ -83,6 +83,80 @@ void main() {
       await _pumpDetailScreen(tester, confidor);
       expect(find.text('Peringatan Bahaya Tinggi'), findsOneWidget);
       expect(find.text('BAHAYA'), findsOneWidget);
+
+      final mitac = rawCatalog.firstWhere((d) => d['id'] == 'AKA-001');
+      await _pumpDetailScreen(tester, mitac);
+      expect(find.text('Peringatan Bahaya Tinggi'), findsOneWidget);
+      expect(find.text('BAHAYA'), findsOneWidget);
+      final mitacContainer = tester.widget<Container>(
+        find.byKey(const Key('drug_safety_warning_card')),
+      );
+      expect((mitacContainer.decoration! as BoxDecoration).color, Colors.red.shade50);
+    });
+
+    test('classifies exactly the expected 8 severe products across all 40 catalog entries', () {
+      expect(rawCatalog.length, 40);
+
+      const expectedSevereIds = {
+        'FNG-009',
+        'INS-001',
+        'INS-002',
+        'INS-007',
+        'INS-008',
+        'INS-010',
+        'AKA-001',
+        'AKA-004',
+      };
+
+      final actualSevereIds = <String>{};
+      for (final raw in rawCatalog) {
+        final id = raw['id'] as String;
+        final warning = raw['peringatan'] as String;
+        final isSevere = DrugDetailScreen.isSevereWarning(warning);
+
+        if (isSevere) {
+          actualSevereIds.add(id);
+        }
+
+        expect(
+          isSevere,
+          expectedSevereIds.contains(id),
+          reason: 'Unexpected isSevereWarning=$isSevere for $id: "$warning"',
+        );
+      }
+
+      expect(actualSevereIds, expectedSevereIds);
+      expect(actualSevereIds.length, 8);
+      expect(rawCatalog.length - actualSevereIds.length, 32);
+    });
+
+    test('isSevereWarning handles negated, safe, and mixed multi-sentence clauses accurately', () {
+      expect(
+        DrugDetailScreen.isSevereWarning('Tidak berbahaya bagi manusia dan hewan berdarah panas.'),
+        isFalse,
+      );
+      expect(
+        DrugDetailScreen.isSevereWarning('Tidak toksik bagi mamalia.'),
+        isFalse,
+      );
+      expect(
+        DrugDetailScreen.isSevereWarning(
+          'Aman bagi manusia, mamalia, dan serangga non-target. Dapat sedikit toksik bagi serangga air.',
+        ),
+        isFalse,
+      );
+      expect(
+        DrugDetailScreen.isSevereWarning(
+          'Aman bagi tanaman. Toksik bagi mamalia dan burung.',
+        ),
+        isTrue,
+      );
+      expect(
+        DrugDetailScreen.isSevereWarning(
+          'Tidak berbahaya bagi ikan; berbahaya bagi manusia jika terhirup.',
+        ),
+        isTrue,
+      );
     });
 
     testWidgets('renders standard precaution styling for non-severe warnings', (tester) async {
@@ -152,6 +226,8 @@ void main() {
       expect(buyButton, findsOneWidget);
       expect(find.textContaining('label'), findsWidgets);
       expect(find.textContaining('PPL'), findsOneWidget);
+      expect(find.textContaining('sebelum digunakan'), findsOneWidget);
+      expect(find.textContaining('sebelum aplikasi'), findsNothing);
 
       expect(
         tester.getBottomLeft(disclaimer).dy,
