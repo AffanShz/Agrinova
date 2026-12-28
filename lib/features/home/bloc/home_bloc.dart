@@ -196,20 +196,15 @@ class HomeBloc extends Bloc<HomeEvent, HomeState> {
     double? lon,
   }) async {
     try {
-      // Fetch weather data via Repository
-      final current =
-          await _weatherRepository.fetchCurrentWeather(lat: lat, lon: lon);
-      final forecastList =
-          await _weatherRepository.fetchForecast(lat: lat, lon: lon);
-
-      // Fetch location via Repository
-      String? locationStr;
-      String? shortLocationStr;
-      if (lat != null && lon != null) {
-        final locationMap = await _weatherRepository.fetchDetailedLocation(lat, lon);
-        locationStr = locationMap['full'];
-        shortLocationStr = locationMap['short'];
-      }
+      // Fetch weather, forecast, and location concurrently via Repository
+      final bundle = await _weatherRepository.fetchWeatherBundle(
+        lat: lat,
+        lon: lon,
+      );
+      final current = bundle.currentWeather;
+      final forecastList = bundle.forecastList;
+      final locationStr = bundle.detailedLocation;
+      final shortLocationStr = bundle.shortLocation;
 
       // Save to cache via Repository — hanya jika data benar-benar dari API,
       // bukan dari dummy fallback. Dummy data di-persist akan menyebabkan

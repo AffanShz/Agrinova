@@ -111,23 +111,17 @@ class _WeatherDetailScreenState extends State<WeatherDetailScreen> {
         debugPrint("Location error in WeatherDetail: $e");
       }
 
-      final current =
-          await _weatherRepository.fetchCurrentWeather(lat: lat, lon: lon);
-      final forecast =
-          await _weatherRepository.fetchForecast(lat: lat, lon: lon);
-
-      String? locationStr;
-      if (lat != null && lon != null) {
-        final locResult = await _weatherRepository.fetchDetailedLocation(lat, lon);
-        locationStr = locResult['full'];
-      }
+      final bundle = await _weatherRepository.fetchWeatherBundle(
+        lat: lat,
+        lon: lon,
+      );
 
       if (mounted) {
         setState(() {
-          currentWeather = current;
-          forecastList = forecast;
+          currentWeather = bundle.currentWeather;
+          forecastList = bundle.forecastList;
           detailedLocation =
-              locationStr ?? _weatherRepository.getCachedLocation();
+              bundle.detailedLocation ?? _weatherRepository.getCachedLocation();
           isLoading = false;
           errorMessage = "";
         });
