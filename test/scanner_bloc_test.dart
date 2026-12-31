@@ -102,6 +102,24 @@ void main() {
         diseaseCode: 'tomato_late_blight',
       );
       expect(mismatched, isEmpty);
+
+      final healthyOverridesCode = await scannerBloc.getRecommendedDrugsForTesting(
+        plantType: 'Tomat',
+        finalLabel: 'Tanaman Sehat',
+        searchName: 'Tanaman Sehat',
+        rawLabel: 'Tanaman Sehat',
+        diseaseCode: 'tomato_late_blight',
+      );
+      expect(healthyOverridesCode, isEmpty);
+
+      final conflictingCode = await scannerBloc.getRecommendedDrugsForTesting(
+        plantType: 'Tomat',
+        finalLabel: 'Bercak Bakteri',
+        searchName: 'Bercak Bakteri',
+        rawLabel: 'Bercak Bakteri',
+        diseaseCode: 'tomato_late_blight',
+      );
+      expect(conflictingCode, isEmpty);
     });
   });
 }

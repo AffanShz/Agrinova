@@ -183,6 +183,12 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
           ? (geminiResult['confidence'] as num).toDouble()
           : 0.90;
 
+      final resolvedDiseaseName = DrugRepository.resolveDisplayDiseaseName(
+        plantType: detectedPlant,
+        diseaseName: diseaseName,
+        diseaseCode: diseaseCode,
+      );
+
       // Upload gambar ke cloud storage (hanya untuk histori)
       String cloudImageUrl = '';
       try {
@@ -194,17 +200,16 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
 
       // Ambil detail penyakit dari DB jika ada
       Map<String, dynamic>? pestData;
-      final isHealthy = diseaseName.toLowerCase() == 'sehat' ||
-          diseaseName.toLowerCase() == 'healthy';
+      final isHealthy = DrugRepository.isHealthyOrUndetectedLabel(diseaseName);
       if (!isHealthy) {
         pestData = await _pestService.fetchDiseaseDetailByName(
           plantType: detectedPlant,
-          name: diseaseName,
+          name: resolvedDiseaseName,
         );
 
         // Jika tidak ada di DB, buat map pestData sintetis dari analisis Gemini Vision
         pestData ??= {
-          'nama_penyakit': diseaseName,
+          'nama_penyakit': resolvedDiseaseName,
           'deskripsi': geminiResult['description'] ??
               'Penyakit terdeteksi melalui AI Gemini Vision.',
           'tindakan': geminiResult['recommendation'] ??
@@ -216,8 +221,8 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
 
       final drugResult = await _loadRecommendedDrugs(
         plantType: detectedPlant,
-        finalLabel: diseaseName,
-        searchName: diseaseName,
+        finalLabel: resolvedDiseaseName,
+        searchName: resolvedDiseaseName,
         rawLabel: diseaseName,
         diseaseCode: diseaseCode,
       );
@@ -229,7 +234,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
           'user_id': userId,
           'image_url': cloudImageUrl,
           'plant_type': detectedPlant,
-          'disease': diseaseName,
+          'disease': resolvedDiseaseName,
           'confidence': confidence,
           'severity': 'Pending',
           'status': 'Success',
@@ -239,7 +244,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       emit(ScannerSuccess(
         imagePath: imagePath,
         cloudImageUrl: cloudImageUrl,
-        label: diseaseName,
+        label: resolvedDiseaseName,
         confidence: confidence,
         plantType: detectedPlant,
         pestData: pestData,
@@ -395,12 +400,8 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     required String rawLabel,
     String? diseaseCode,
   }) async {
-    final normalizedFinal = finalLabel.trim().toLowerCase();
-    if (normalizedFinal.isEmpty ||
-        normalizedFinal == 'sehat' ||
-        normalizedFinal == 'healthy' ||
-        normalizedFinal == 'tidak terdeteksi' ||
-        normalizedFinal == 'tidak diketahui') {
+    if (finalLabel.trim().isEmpty ||
+        DrugRepository.isHealthyOrUndetectedLabel(finalLabel)) {
       return (drugs: const <Map<String, dynamic>>[], loadFailed: false);
     }
 

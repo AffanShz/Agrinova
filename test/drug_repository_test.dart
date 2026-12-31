@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:agrinova/core/services/cache_service.dart';
 import 'package:agrinova/data/datasources/pest_scanner_service.dart';
+import 'package:agrinova/data/models/prediction_history.dart';
 import 'package:agrinova/data/repositories/drug_repository.dart';
 import 'package:agrinova/features/chatbot/widgets/chat_bubble.dart';
 import 'package:agrinova/features/scanner/bloc/scanner_bloc.dart';
@@ -675,10 +676,12 @@ void main() {
       expect(DrugRepository.parsePhiHari(7.0), equals(7));
     });
 
-    test('Gemini Vision prompt includes disease_code and closed list of canonicalId values per crop',
+    test('Gemini Vision prompt includes disease_code, exact plant_type instruction, and closed list of canonicalId values per crop',
         () {
       final prompt = PestScannerService.buildGeminiVisionPrompt();
       expect(prompt, contains('"disease_code": null'));
+      expect(prompt, contains('`plant_type`'));
+      expect(prompt, contains('`Tomat`, `Padi`, atau `Teh`'));
       for (final profile in DrugRepository.supportedDiseaseProfiles) {
         expect(
           prompt,
@@ -836,22 +839,6 @@ void main() {
         () async {
       final repo = DrugRepository(cacheService: cacheService);
 
-      // Parenthetical conflict: Early Blight vs Phytophthora infestans (Late Blight)
-      expect(
-        DrugRepository.classifyDisease(
-          plantType: 'Tomat',
-          diseaseLabels: ['Early Blight (Phytophthora infestans)'],
-        ),
-        isNull,
-      );
-      expect(
-        await repo.recommendDrugs(
-          plantType: 'Tomat',
-          diseaseLabels: ['Early Blight (Phytophthora infestans)'],
-        ),
-        isEmpty,
-      );
-
       // Slash-separated conflict: Busuk Daun (Late Blight) / Bercak Bakteri (Bacterial Spot)
       expect(
         await repo.recommendDrugs(
@@ -859,6 +846,24 @@ void main() {
           diseaseLabels: ['Busuk Daun / Bercak Bakteri'],
         ),
         isEmpty,
+      );
+
+      // Slash-separated partial match: Layu Bakteri (unknown) / Bercak Bakteri (known) -> null
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Tomat',
+          diseaseLabels: ['Layu Bakteri / Bercak Bakteri'],
+        ),
+        isNull,
+      );
+
+      // Comma-separated partial match -> null
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Tomat',
+          diseaseLabels: ['Layu Bakteri, Bercak Bakteri'],
+        ),
+        isNull,
       );
 
       // Slash-separated conflict on Padi: Blas Daun / Hawar Pelepah
@@ -870,6 +875,15 @@ void main() {
         isEmpty,
       );
 
+      // Combined name where ALL parts match the same disease still succeeds
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Padi',
+          diseaseLabels: ['Blas Leher / Patah Leher'],
+        )?.canonicalId,
+        equals('rice_neck_blast'),
+      );
+
       // Conflicting multiple candidate labels
       expect(
         await repo.recommendDrugs(
@@ -879,14 +893,24 @@ void main() {
         isEmpty,
       );
 
-      // Loose tokens must NOT match
-      expect(
-        await repo.recommendDrugs(
-          plantType: 'Tomat',
-          diseaseLabels: ['Hawar Daun'],
-        ),
-        isEmpty,
-      );
+      // Loose tokens and genus-only names must NOT match
+      for (final label in const [
+        'Hawar Daun',
+        'Phytophthora',
+        'Xanthomonas',
+        'Alternaria',
+        'Septoria',
+        'Corynespora',
+      ]) {
+        expect(
+          await repo.recommendDrugs(
+            plantType: 'Tomat',
+            diseaseLabels: [label],
+          ),
+          isEmpty,
+          reason: 'Expected empty for Tomat label "$label"',
+        );
+      }
       expect(
         await repo.recommendDrugs(
           plantType: 'Padi',
@@ -894,6 +918,254 @@ void main() {
         ),
         isEmpty,
       );
+      expect(
+        await repo.recommendDrugs(
+          plantType: 'Teh',
+          diseaseLabels: ['Colletotrichum'],
+        ),
+        isEmpty,
+      );
+    });
+
+    test('covers all mandatory classification rules (A)-(E) and edge cases',
+        () {
+      // 1. Tomat | Tomato Yellow Leaf Curl Virus | tomato_late_blight => null
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Tomat',
+          diseaseLabels: ['Tomato Yellow Leaf Curl Virus'],
+          diseaseCode: 'tomato_late_blight',
+        ),
+        isNull,
+      );
+
+      // 2. Tomat | Bercak Bakteri | tomato_late_blight => null
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Tomat',
+          diseaseLabels: ['Bercak Bakteri'],
+          diseaseCode: 'tomato_late_blight',
+        ),
+        isNull,
+      );
+
+      // 3. Tomat | Tanaman Sehat | tomato_late_blight => null (plus Daun Sehat & undetected)
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Tomat',
+          diseaseLabels: ['Tanaman Sehat'],
+          diseaseCode: 'tomato_late_blight',
+        ),
+        isNull,
+      );
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Tomat',
+          diseaseLabels: ['Daun Sehat'],
+          diseaseCode: 'tomato_late_blight',
+        ),
+        isNull,
+      );
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Tomat',
+          diseaseLabels: ['Tidak Terdeteksi'],
+          diseaseCode: 'tomato_late_blight',
+        ),
+        isNull,
+      );
+
+      // Unknown virus disease_name with non-virus disease_code => null
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Tomat',
+          diseaseLabels: ['Penyakit Virus Daun Tidak Dikenal'],
+          diseaseCode: 'tomato_late_blight',
+        ),
+        isNull,
+      );
+
+      // 4. Tanaman Padi | Blas Padi | null => rice_leaf_blast
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Tanaman Padi',
+          diseaseLabels: ['Blas Padi'],
+        )?.canonicalId,
+        equals('rice_leaf_blast'),
+      );
+
+      // 5. Padi (Oryza sativa) | Blas Padi | rice_leaf_blast => rice_leaf_blast
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Padi (Oryza sativa)',
+          diseaseLabels: ['Blas Padi'],
+          diseaseCode: 'rice_leaf_blast',
+        )?.canonicalId,
+        equals('rice_leaf_blast'),
+      );
+
+      // 6. Rice | Blas Padi | null => rice_leaf_blast
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Rice',
+          diseaseLabels: ['Blas Padi'],
+        )?.canonicalId,
+        equals('rice_leaf_blast'),
+      );
+
+      // Additional plant_type normalization checks
+      expect(DrugRepository.normalizePlantType('Tomato'), equals('tomat'));
+      expect(DrugRepository.normalizePlantType('Daun Tomat'), equals('tomat'));
+      expect(
+        DrugRepository.normalizePlantType('Tomat (Solanum lycopersicum)'),
+        equals('tomat'),
+      );
+      expect(DrugRepository.normalizePlantType('Tea'), equals('teh'));
+      expect(
+        DrugRepository.normalizePlantType('Tanaman Teh (Camellia sinensis)'),
+        equals('teh'),
+      );
+
+      // 7. Padi | Busuk Pelepah | null => null (keep Hawar Pelepah)
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Padi',
+          diseaseLabels: ['Busuk Pelepah'],
+        ),
+        isNull,
+      );
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Padi',
+          diseaseLabels: ['Hawar Pelepah'],
+        )?.canonicalId,
+        equals('rice_sheath_blight'),
+      );
+
+      // 8. Padi | Blas Leher (Pyricularia oryzae) | null => rice_neck_blast
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Padi',
+          diseaseLabels: ['Blas Leher (Pyricularia oryzae)'],
+        )?.canonicalId,
+        equals('rice_neck_blast'),
+      );
+
+      // 9. Tomat | Busuk Akar (Phytophthora) | null => null
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Tomat',
+          diseaseLabels: ['Busuk Akar (Phytophthora)'],
+        ),
+        isNull,
+      );
+
+      // 10. Tomat | Layu Bakteri / Bercak Bakteri | null => null
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Tomat',
+          diseaseLabels: ['Layu Bakteri / Bercak Bakteri'],
+        ),
+        isNull,
+      );
+
+      // 11. Tomat | Busuk Daun (Phytophthora infestans) | null => tomato_late_blight
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Tomat',
+          diseaseLabels: ['Busuk Daun (Phytophthora infestans)'],
+        )?.canonicalId,
+        equals('tomato_late_blight'),
+      );
+
+      // Content inside parentheses must NOT be used for matching
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Tomat',
+          diseaseLabels: ['(Busuk Daun)'],
+        ),
+        isNull,
+      );
+    });
+
+    test('case 12: unrecognized disease_name with valid disease_code resolves to canonical displayName and preserves Scanner/History parity',
+        () async {
+      final repo = DrugRepository(cacheService: cacheService);
+      final scannerBloc = ScannerBloc(drugRepository: repo);
+      addTearDown(scannerBloc.close);
+
+      // Direct classification succeeds via disease_code
+      final classified = DrugRepository.classifyDisease(
+        plantType: 'Tomat',
+        diseaseLabels: ['Gejala tidak standar'],
+        diseaseCode: 'tomato_late_blight',
+      );
+      expect(classified?.canonicalId, equals('tomato_late_blight'));
+
+      // Display & saved name is replaced with canonical displayName
+      final savedDiseaseName = DrugRepository.resolveDisplayDiseaseName(
+        plantType: 'Tomat',
+        diseaseName: 'Gejala tidak standar',
+        diseaseCode: 'tomato_late_blight',
+      );
+      expect(savedDiseaseName, equals(classified!.displayName));
+
+      // Scanner drug recommendations
+      final scannerDrugs = await scannerBloc.getRecommendedDrugsForTesting(
+        plantType: 'Tomat',
+        finalLabel: savedDiseaseName,
+        searchName: savedDiseaseName,
+        rawLabel: 'Gejala tidak standar',
+        diseaseCode: 'tomato_late_blight',
+      );
+
+      // Simulate saving to DB (no disease_code column) and reloading as PredictionHistory
+      final savedMap = {
+        'id': 'hist-12',
+        'user_id': 'user-1',
+        'image_url': 'https://example.com/tomato.jpg',
+        'plant_type': 'Tomat',
+        'disease': savedDiseaseName,
+        'confidence': 0.88,
+        'severity': 'Pending',
+        'created_at': DateTime(2026, 12, 30).toIso8601String(),
+        'status': 'Success',
+      };
+      final reloadedHistory = PredictionHistory.fromMap(savedMap);
+
+      // History drug recommendations (without disease_code)
+      final historyDrugs = await repo.recommendDrugs(
+        plantType: reloadedHistory.plantType,
+        diseaseLabels: [reloadedHistory.disease],
+      );
+
+      expect(scannerDrugs, isNotEmpty);
+      expect(
+        historyDrugs.map((d) => d['id']).toList(),
+        equals(scannerDrugs.map((d) => d['id']).toList()),
+      );
+    });
+
+    test('case 13: canonical displayName of EVERY disease in registry maps back to that same disease',
+        () {
+      for (final profile in DrugRepository.supportedDiseaseProfiles) {
+        final classified = DrugRepository.classifyDisease(
+          plantType: profile.crop,
+          diseaseLabels: [profile.displayName],
+        );
+        expect(
+          classified,
+          isNotNull,
+          reason:
+              'Canonical displayName "${profile.displayName}" for ${profile.canonicalId} must classify',
+        );
+        expect(
+          classified!.canonicalId,
+          equals(profile.canonicalId),
+          reason:
+              'Canonical displayName "${profile.displayName}" must map back to ${profile.canonicalId}',
+        );
+      }
     });
   });
 }

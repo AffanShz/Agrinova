@@ -167,7 +167,7 @@ Lakukan dua langkah validasi:
    - Jika gambar BUKAN tanaman/daun (misalnya foto selfie manusia, mobil/motor, gedung, hewan peliharaan, sepatu, pakaian, dokumen, peralatan rumah tangga, dll.), set `is_plant` menjadi `false` dan berikan alasan singkat.
 2. JIKA INI MERUPAKAN TANAMAN/DAUN:
    - Set `is_plant` menjadi `true`.
-   - Identifikasi jenis tanaman (misalnya: Tomat, Padi, Teh, Cabai, Jagung, Bawang, dll.).
+   - Identifikasi jenis tanaman. Jika tanamannya adalah tomat, padi, atau teh, field `plant_type` WAJIB diisi persis `Tomat`, `Padi`, atau `Teh` (tanpa kata "Tanaman"/"Daun", tanpa bahasa Inggris, dan tanpa nama ilmiah dalam tanda kurung). Untuk tanaman lain, tulis nama tanamannya (misalnya: Cabai, Jagung, Bawang, dll.).
    - Diagnosa apakah tanaman Sehat atau Terserang Penyakit/Hama. Berikan nama penyakit/hama secara spesifik (beserta nama lokal/Indonesia yang umum).
    - Isi field opsional `disease_code` HANYA dengan salah satu kode kanonik yang cocok dengan jenis tanamannya dari daftar tertutup berikut (set `null` jika tanaman sehat, tanaman lain, atau tidak yakin):
      - Tomat: $tomatCodes
