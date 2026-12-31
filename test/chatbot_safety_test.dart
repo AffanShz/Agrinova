@@ -18,9 +18,11 @@ void main() {
       // Must not list Agrimycin anywhere
       expect(lower, isNot(contains('agrimycin')));
 
-      // Must prohibit antibiotic pesticides (streptomycin)
-      expect(lower, contains('antibiotik'));
+      // Must narrow prohibition specifically to streptomycin (not all antibiotics,
+      // since Bacteriosin 10 SP is listed in the catalog)
       expect(lower, contains('streptomisin'));
+      expect(lower, isNot(contains('berbahan aktif antibiotik')));
+      expect(lower, contains('bacteriosin'));
 
       // Must prohibit chlorpyrifos (Dursban, Pyrinex) and methomyl (Lannate) for rice
       expect(lower, contains('klorpirifos'));
@@ -34,6 +36,66 @@ void main() {
       expect(prompt, isNot(contains('TAG REKOMENDASI OBAT MANDATORI')));
       expect(prompt, isNot(contains('KAMU WAJIB MENYERTAKAN TAG REKOMENDASI OBAT')));
       expect(lower, contains('jangan menyertakan tag'));
+    });
+
+    test(
+        'findDrugsFromContent returns empty list for untagged text mentioning klorpirifos, metomil, biji, or product names',
+        () async {
+      DrugCatalogLoader.clearCache();
+      final repo = DrugRepository();
+      final catalog = await repo.fetchDrugs();
+
+      expect(
+        DrugCatalogLoader.findDrugsFromContent(
+          'Untuk padi dilarang memakai klorpirifos atau metomil.',
+          catalog,
+        ),
+        isEmpty,
+      );
+      expect(
+        DrugCatalogLoader.findDrugsFromContent(
+          'Gunakan biji dan benih sehat agar tanaman terhindar dari penyakit.',
+          catalog,
+        ),
+        isEmpty,
+      );
+      expect(
+        DrugCatalogLoader.findDrugsFromContent(
+          'Dursban 200 EC, Lannate 40 SP, Pyrinex 480 EC, dan Dithane M-45 disebutkan tanpa tag.',
+          catalog,
+        ),
+        isEmpty,
+      );
+    });
+
+    test(
+        'findDrugsFromContent filters out tagged klorpirifos and metomil when message mentions padi or rice as a whole word',
+        () async {
+      DrugCatalogLoader.clearCache();
+      final repo = DrugRepository();
+      final catalog = await repo.fetchDrugs();
+
+      final padiFiltered = DrugCatalogLoader.findDrugsFromContent(
+        'Untuk tanaman Padi yang terserang hama. [RECOMMENDED_DRUGS: Dursban 200 EC, Lannate 40 SP, Pyrinex 480 EC, Regent 50 SC]',
+        catalog,
+      );
+      expect(padiFiltered.map((d) => d['id']).toList(), equals(['INS-001']));
+
+      final riceFiltered = DrugCatalogLoader.findDrugsFromContent(
+        'For rice pest management. [RECOMMENDED_DRUGS: Dursban 200 EC, Lannate 40 SP, Pyrinex 480 EC]',
+        catalog,
+      );
+      expect(riceFiltered, isEmpty);
+
+      // Non-rice crop or non-whole-word substring ('dipadatkan', 'price') should still allow tagged products
+      final tomatoAllowed = DrugCatalogLoader.findDrugsFromContent(
+        'Untuk hama tomat dengan tanah dipadatkan dan price terjangkau. [RECOMMENDED_DRUGS: Dursban 200 EC, Lannate 40 SP]',
+        catalog,
+      );
+      expect(
+        tomatoAllowed.map((d) => d['id']).toSet(),
+        equals({'INS-007', 'INS-008'}),
+      );
     });
 
     test('findDrugsFromContent returns empty list when tag names Agrimycin 15 WP',

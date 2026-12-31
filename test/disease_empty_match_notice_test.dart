@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 // ignore: depend_on_referenced_packages
@@ -12,6 +14,7 @@ import 'package:agrinova/features/history/screens/history_detail_screen.dart';
 import 'package:agrinova/features/scanner/bloc/scanner_bloc.dart';
 import 'package:agrinova/features/scanner/bloc/scanner_state.dart';
 import 'package:agrinova/features/scanner/screens/scanner_screen.dart';
+import 'package:agrinova/widgets/no_drug_match_notice.dart';
 
 class _InMemoryAssetLoader extends AssetLoader {
   final Map<String, dynamic> translations;
@@ -28,6 +31,31 @@ class _SeededScannerBloc extends ScannerBloc {
     // ignore: invalid_use_of_visible_for_testing_member
     emit(initialState);
   }
+}
+
+class _FailingAssetBundle extends CachingAssetBundle {
+  @override
+  Future<ByteData> load(String key) async {
+    throw StateError('Simulated catalog load failure');
+  }
+
+  @override
+  Future<String> loadString(String key, {bool cache = true}) async {
+    throw StateError('Simulated catalog load failure');
+  }
+}
+
+class _PendingDrugRepository extends DrugRepository {
+  final Completer<List<Map<String, dynamic>>> completer;
+  _PendingDrugRepository(this.completer);
+
+  @override
+  Future<List<Map<String, dynamic>>> recommendDrugs({
+    required String plantType,
+    required List<String> diseaseLabels,
+    String? diseaseCode,
+  }) =>
+      completer.future;
 }
 
 late Map<String, dynamic> _idTranslations;
@@ -208,6 +236,271 @@ void main() {
       expect(find.byKey(const Key('viral_disease_notice')), findsOneWidget);
       expect(find.byKey(const Key('no_matching_drug_notice')), findsNothing);
       expect(find.textContaining('vektor'), findsOneWidget);
+    });
+  });
+
+  group('NoDrugMatchNotice.shouldShow suppression rules', () {
+    test('returns false for healthy, failed detection, empty, loading, and catalog error',
+        () {
+      expect(
+        NoDrugMatchNotice.shouldShow(
+          diseaseLabel: 'Sehat',
+          recommendedDrugs: const [],
+        ),
+        isFalse,
+      );
+      expect(
+        NoDrugMatchNotice.shouldShow(
+          diseaseLabel: 'Healthy',
+          recommendedDrugs: const [],
+        ),
+        isFalse,
+      );
+      expect(
+        NoDrugMatchNotice.shouldShow(
+          diseaseLabel: 'Tidak Diketahui',
+          recommendedDrugs: const [],
+        ),
+        isFalse,
+      );
+      expect(
+        NoDrugMatchNotice.shouldShow(
+          diseaseLabel: 'tidak diketahui',
+          recommendedDrugs: const [],
+        ),
+        isFalse,
+      );
+      expect(
+        NoDrugMatchNotice.shouldShow(
+          diseaseLabel: 'Tidak Terdeteksi',
+          recommendedDrugs: const [],
+        ),
+        isFalse,
+      );
+      expect(
+        NoDrugMatchNotice.shouldShow(
+          diseaseLabel: 'tidak terdeteksi',
+          recommendedDrugs: const [],
+        ),
+        isFalse,
+      );
+      expect(
+        NoDrugMatchNotice.shouldShow(
+          diseaseLabel: '',
+          recommendedDrugs: const [],
+        ),
+        isFalse,
+      );
+      expect(
+        NoDrugMatchNotice.shouldShow(
+          diseaseLabel: '   ',
+          recommendedDrugs: const [],
+        ),
+        isFalse,
+      );
+      expect(
+        NoDrugMatchNotice.shouldShow(
+          diseaseLabel: 'Hispa (Hama Hispa Daun Padi)',
+          recommendedDrugs: const [],
+          isLoading: true,
+        ),
+        isFalse,
+      );
+      expect(
+        NoDrugMatchNotice.shouldShow(
+          diseaseLabel: 'Hispa (Hama Hispa Daun Padi)',
+          recommendedDrugs: const [],
+          catalogLoadFailed: true,
+        ),
+        isFalse,
+      );
+      expect(
+        NoDrugMatchNotice.shouldShow(
+          diseaseLabel: 'Hispa (Hama Hispa Daun Padi)',
+          recommendedDrugs: const [],
+        ),
+        isTrue,
+      );
+    });
+
+    testWidgets(
+        'ScannerView hides empty drug notice when healthy, detection failed, loading, or catalog load failed',
+        (tester) async {
+      // 1. Loading state
+      final loadingBloc = _SeededScannerBloc(
+        const ScannerLoading(message: 'Menganalisis...'),
+      );
+      addTearDown(loadingBloc.close);
+
+      await tester.pumpWidget(
+        _wrapWithLocalization(
+          BlocProvider<ScannerBloc>.value(
+            value: loadingBloc,
+            child: const ScannerView(),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(NoDrugMatchNotice), findsNothing);
+
+      // 2. Healthy, Tidak Diketahui, Tidak Terdeteksi, empty string
+      for (final label in [
+        'Sehat',
+        'Tidak Diketahui',
+        'tidak diketahui',
+        'Tidak Terdeteksi',
+        'tidak terdeteksi',
+        '',
+      ]) {
+        final bloc = _SeededScannerBloc(
+          ScannerSuccess(
+            imagePath: '/tmp/nonexistent.jpg',
+            cloudImageUrl: '',
+            label: label,
+            confidence: 0.9,
+            plantType: 'Tomat',
+            recommendedDrugs: const [],
+          ),
+        );
+        addTearDown(bloc.close);
+
+        await tester.pumpWidget(
+          _wrapWithLocalization(
+            BlocProvider<ScannerBloc>.value(
+              value: bloc,
+              child: const ScannerView(),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(
+          find.byType(NoDrugMatchNotice),
+          findsNothing,
+          reason: 'ScannerView must hide notice for label "$label"',
+        );
+      }
+
+      // 3. Catalog load error
+      final failedBloc = _SeededScannerBloc(
+        const ScannerSuccess(
+          imagePath: '/tmp/nonexistent.jpg',
+          cloudImageUrl: '',
+          label: 'Hispa (Hama Hispa Daun Padi)',
+          confidence: 0.91,
+          plantType: 'Padi',
+          recommendedDrugs: [],
+          drugCatalogLoadFailed: true,
+        ),
+      );
+      addTearDown(failedBloc.close);
+
+      await tester.pumpWidget(
+        _wrapWithLocalization(
+          BlocProvider<ScannerBloc>.value(
+            value: failedBloc,
+            child: const ScannerView(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.byType(NoDrugMatchNotice), findsNothing);
+    });
+
+    testWidgets(
+        'HistoryDetailScreen hides empty drug notice when loading, healthy, detection failed, or catalog load failed',
+        (tester) async {
+      // 1. Loading state
+      final completer = Completer<List<Map<String, dynamic>>>();
+      final pendingRepo = _PendingDrugRepository(completer);
+      await tester.pumpWidget(
+        _wrapWithLocalization(
+          HistoryDetailScreen(
+            item: PredictionHistory(
+              id: 'h-loading',
+              userId: 'u-1',
+              imageUrl: '',
+              plantType: 'Padi',
+              disease: 'Hispa (Hama Hispa Daun Padi)',
+              confidence: 0.85,
+              severity: 'Sedang',
+              status: 'Success',
+              createdAt: DateTime(2026, 6, 1),
+            ),
+            drugRepository: pendingRepo,
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(NoDrugMatchNotice), findsNothing);
+      completer.complete(const []);
+      await tester.pump();
+
+      // 2. Healthy, Tidak Diketahui, Tidak Terdeteksi, empty
+      for (final label in [
+        'Sehat',
+        'Tidak Diketahui',
+        'Tidak Terdeteksi',
+        '',
+      ]) {
+        await tester.pumpWidget(
+          _wrapWithLocalization(
+            HistoryDetailScreen(
+              key: ValueKey('history_$label'),
+              item: PredictionHistory(
+                id: 'h-$label',
+                userId: 'u-1',
+                imageUrl: '',
+                plantType: 'Tomat',
+                disease: label,
+                confidence: 0.85,
+                severity: 'Rendah',
+                status: 'Success',
+                createdAt: DateTime(2026, 6, 1),
+              ),
+              drugRepository: DrugRepository(),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(
+          find.byType(NoDrugMatchNotice),
+          findsNothing,
+          reason: 'HistoryDetailScreen must hide notice for label "$label"',
+        );
+      }
+
+      // 3. Catalog load error
+      final failingRepo = DrugRepository(assetBundle: _FailingAssetBundle());
+      await tester.pumpWidget(
+        _wrapWithLocalization(
+          HistoryDetailScreen(
+            key: const ValueKey('history_catalog_error'),
+            item: PredictionHistory(
+              id: 'h-error',
+              userId: 'u-1',
+              imageUrl: '',
+              plantType: 'Padi',
+              disease: 'Hispa (Hama Hispa Daun Padi)',
+              confidence: 0.88,
+              severity: 'Sedang',
+              status: 'Success',
+              createdAt: DateTime(2026, 6, 1),
+            ),
+            drugRepository: failingRepo,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(NoDrugMatchNotice), findsNothing);
     });
   });
 }

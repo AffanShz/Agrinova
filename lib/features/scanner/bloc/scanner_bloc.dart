@@ -97,7 +97,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       final finalLabel =
           pestData != null ? pestData['nama_penyakit'] : searchName;
 
-      final recommendedDrugs = await _getRecommendedDrugs(
+      final drugResult = await _loadRecommendedDrugs(
         plantType: 'Tomat',
         finalLabel: finalLabel,
         searchName: searchName,
@@ -136,7 +136,8 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         confidence: confidence,
         plantType: 'Tomat',
         pestData: pestData,
-        recommendedDrugs: recommendedDrugs,
+        recommendedDrugs: drugResult.drugs,
+        drugCatalogLoadFailed: drugResult.loadFailed,
       ));
     } catch (e) {
       emit(ScannerError('Gagal menjalankan model lokal: ${e.toString()}'));
@@ -173,6 +174,11 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       final detectedPlant =
           (geminiResult['plant_type'] ?? 'Tanaman').toString();
       final diseaseName = (geminiResult['disease_name'] ?? 'Sehat').toString();
+      final rawDiseaseCode = geminiResult['disease_code'];
+      final diseaseCode =
+          (rawDiseaseCode is String && rawDiseaseCode.trim().isNotEmpty)
+              ? rawDiseaseCode.trim()
+              : null;
       final confidence = (geminiResult['confidence'] is num)
           ? (geminiResult['confidence'] as num).toDouble()
           : 0.90;
@@ -208,11 +214,12 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         };
       }
 
-      final recommendedDrugs = await _getRecommendedDrugs(
+      final drugResult = await _loadRecommendedDrugs(
         plantType: detectedPlant,
         finalLabel: diseaseName,
         searchName: diseaseName,
         rawLabel: diseaseName,
+        diseaseCode: diseaseCode,
       );
 
       // Simpan histori
@@ -236,7 +243,9 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         confidence: confidence,
         plantType: detectedPlant,
         pestData: pestData,
-        recommendedDrugs: recommendedDrugs,
+        recommendedDrugs: drugResult.drugs,
+        drugCatalogLoadFailed: drugResult.loadFailed,
+        diseaseCode: diseaseCode,
       ));
     } catch (e) {
       debugPrint('ScannerBloc error: $e');
@@ -324,7 +333,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
           pestData != null ? pestData['nama_penyakit'] : searchName;
 
       // 5. Cari obat rekomendasi dari JSON
-      final recommendedDrugs = await _getRecommendedDrugs(
+      final drugResult = await _loadRecommendedDrugs(
         plantType: plantType,
         finalLabel: finalLabel,
         searchName: searchName,
@@ -352,7 +361,8 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         confidence: confidence,
         plantType: plantType,
         pestData: pestData,
-        recommendedDrugs: recommendedDrugs,
+        recommendedDrugs: drugResult.drugs,
+        drugCatalogLoadFailed: drugResult.loadFailed,
       ));
     } catch (e) {
       emit(ScannerError('Terjadi kesalahan saat analisis: ${e.toString()}'));
@@ -365,32 +375,45 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     required String finalLabel,
     required String searchName,
     required String rawLabel,
-  }) =>
-      _getRecommendedDrugs(
-        plantType: plantType,
-        finalLabel: finalLabel,
-        searchName: searchName,
-        rawLabel: rawLabel,
-      );
+    String? diseaseCode,
+  }) async {
+    final result = await _loadRecommendedDrugs(
+      plantType: plantType,
+      finalLabel: finalLabel,
+      searchName: searchName,
+      rawLabel: rawLabel,
+      diseaseCode: diseaseCode,
+    );
+    return result.drugs;
+  }
 
-  Future<List<Map<String, dynamic>>> _getRecommendedDrugs({
+  Future<({List<Map<String, dynamic>> drugs, bool loadFailed})>
+      _loadRecommendedDrugs({
     required String plantType,
     required String finalLabel,
     required String searchName,
     required String rawLabel,
+    String? diseaseCode,
   }) async {
-    if (finalLabel == 'Sehat' || finalLabel == 'Tidak Terdeteksi') {
-      return const [];
+    final normalizedFinal = finalLabel.trim().toLowerCase();
+    if (normalizedFinal.isEmpty ||
+        normalizedFinal == 'sehat' ||
+        normalizedFinal == 'healthy' ||
+        normalizedFinal == 'tidak terdeteksi' ||
+        normalizedFinal == 'tidak diketahui') {
+      return (drugs: const <Map<String, dynamic>>[], loadFailed: false);
     }
 
     try {
-      return await _drugRepository.recommendDrugs(
+      final drugs = await _drugRepository.recommendDrugs(
         plantType: plantType,
         diseaseLabels: [rawLabel, searchName, finalLabel],
+        diseaseCode: diseaseCode,
       );
+      return (drugs: drugs, loadFailed: false);
     } catch (e) {
       debugPrint('Error loading recommended drugs: $e');
-      return const [];
+      return (drugs: const <Map<String, dynamic>>[], loadFailed: true);
     }
   }
 

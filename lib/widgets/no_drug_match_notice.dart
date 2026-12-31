@@ -7,18 +7,44 @@ import 'package:agrinova/data/repositories/drug_repository.dart';
 class NoDrugMatchNotice extends StatelessWidget {
   final String plantType;
   final List<String> diseaseLabels;
+  final String? diseaseCode;
 
   const NoDrugMatchNotice({
     super.key,
     required this.plantType,
     required this.diseaseLabels,
+    this.diseaseCode,
   });
+
+  /// Helper bersama untuk menentukan apakah pemberitahuan kosong perlu ditampilkan
+  /// pada layar scanner maupun riwayat.
+  static bool shouldShow({
+    required String diseaseLabel,
+    required List<Map<String, dynamic>> recommendedDrugs,
+    bool isLoading = false,
+    bool catalogLoadFailed = false,
+  }) {
+    if (isLoading || catalogLoadFailed) return false;
+    if (recommendedDrugs.isNotEmpty) return false;
+
+    final normalized = diseaseLabel.trim().toLowerCase();
+    if (normalized.isEmpty ||
+        normalized == 'tidak diketahui' ||
+        normalized == 'tidak terdeteksi' ||
+        normalized.contains('sehat') ||
+        normalized.contains('healthy')) {
+      return false;
+    }
+
+    return true;
+  }
 
   @override
   Widget build(BuildContext context) {
     final isViral = DrugRepository.isViralDisease(
       plantType: plantType,
       diseaseLabels: diseaseLabels,
+      diseaseCode: diseaseCode,
     );
 
     final bgColor =

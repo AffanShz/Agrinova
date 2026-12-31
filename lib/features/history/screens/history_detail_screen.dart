@@ -29,6 +29,7 @@ class _HistoryDetailScreenState extends State<HistoryDetailScreen> {
 
   Map<String, dynamic>? _pestData;
   List<Map<String, dynamic>> _recommendedDrugs = [];
+  bool _drugCatalogLoadFailed = false;
   bool _loading = true;
 
   @override
@@ -53,6 +54,7 @@ class _HistoryDetailScreenState extends State<HistoryDetailScreen> {
 
     Map<String, dynamic>? pestData;
     List<Map<String, dynamic>> drugs = [];
+    bool drugCatalogLoadFailed = false;
 
     if (!isHealthy) {
       try {
@@ -68,13 +70,16 @@ class _HistoryDetailScreenState extends State<HistoryDetailScreen> {
           plantType: item.plantType,
           diseaseLabels: [item.disease],
         );
-      } catch (_) {}
+      } catch (_) {
+        drugCatalogLoadFailed = true;
+      }
     }
 
     if (mounted) {
       setState(() {
         _pestData = pestData;
         _recommendedDrugs = drugs;
+        _drugCatalogLoadFailed = drugCatalogLoadFailed;
         _loading = false;
       });
     }
@@ -537,7 +542,12 @@ class _HistoryDetailScreenState extends State<HistoryDetailScreen> {
                       ),
                     ),
                     const SizedBox(height: 20),
-                  ] else if (!isHealthy && item.disease != 'Tidak Terdeteksi') ...[
+                  ] else if (NoDrugMatchNotice.shouldShow(
+                    diseaseLabel: item.disease,
+                    recommendedDrugs: _recommendedDrugs,
+                    isLoading: _loading,
+                    catalogLoadFailed: _drugCatalogLoadFailed,
+                  )) ...[
                     NoDrugMatchNotice(
                       plantType: item.plantType,
                       diseaseLabels: [item.disease],

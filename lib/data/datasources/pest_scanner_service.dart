@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:agrinova/core/constants/env_config.dart';
+import 'package:agrinova/data/repositories/drug_repository.dart';
 
 /// Service yang membungkus seluruh model AI HuggingFace Space:
 /// - MODEL_PLANT  : deteksi jenis tanaman (Padi/Teh/Tomat) - multipart file
@@ -150,7 +151,47 @@ class PestScannerService {
   }
 
   // ─── Deteksi & Analisis Penyakit Daun menggunakan Gemini Vision AI ────────
-  /// Mengisikan {is_plant, reason, plant_type, disease_name, confidence, description, recommendation, prevention}
+  /// Prompt Gemini Vision dengan field opsional `disease_code` dari daftar tertutup canonicalId per tanaman.
+  static String buildGeminiVisionPrompt() {
+    final codesByCrop = DrugRepository.supportedDiseaseCodesByCrop;
+    final tomatCodes = (codesByCrop['tomat'] ?? const []).join(', ');
+    final padiCodes = (codesByCrop['padi'] ?? const []).join(', ');
+    final tehCodes = (codesByCrop['teh'] ?? const []).join(', ');
+
+    return '''
+Kamu adalah pakar kecerdasan buatan khusus pertanian (Plant Pathology & Crop Expert).
+Tugasmu adalah menganalisis foto yang diunggah pengguna.
+
+Lakukan dua langkah validasi:
+1. PERIKSA APAKAH GAMBAR INI MERUPAKAN TANAMAN, DAUN, ATAU HASIL PERTANIAN/PERKEBUNAN.
+   - Jika gambar BUKAN tanaman/daun (misalnya foto selfie manusia, mobil/motor, gedung, hewan peliharaan, sepatu, pakaian, dokumen, peralatan rumah tangga, dll.), set `is_plant` menjadi `false` dan berikan alasan singkat.
+2. JIKA INI MERUPAKAN TANAMAN/DAUN:
+   - Set `is_plant` menjadi `true`.
+   - Identifikasi jenis tanaman (misalnya: Tomat, Padi, Teh, Cabai, Jagung, Bawang, dll.).
+   - Diagnosa apakah tanaman Sehat atau Terserang Penyakit/Hama. Berikan nama penyakit/hama secara spesifik (beserta nama lokal/Indonesia yang umum).
+   - Isi field opsional `disease_code` HANYA dengan salah satu kode kanonik yang cocok dengan jenis tanamannya dari daftar tertutup berikut (set `null` jika tanaman sehat, tanaman lain, atau tidak yakin):
+     - Tomat: $tomatCodes
+     - Padi: $padiCodes
+     - Teh: $tehCodes
+   - Berikan nilai kepastian (confidence: 0.0 sampai 1.0).
+   - Berikan deskripsi singkat gejala, rekomendasi tindakan penanganan, dan langkah pencegahan.
+
+BERIKAN KELUARAN HANYA DALAM FORMAT JSON BERSIH (Strict JSON format tanpa markdown backticks atau teks lain):
+{
+  "is_plant": true,
+  "reason": "Alasan jika bukan tanaman",
+  "plant_type": "Nama Tanaman",
+  "disease_name": "Nama Penyakit atau Sehat",
+  "disease_code": null,
+  "confidence": 0.95,
+  "description": "Penjelasan singkat gejala",
+  "recommendation": "Tindakan penanganan dan obat/pupuk yang disarankan",
+  "prevention": "Langkah pencegahan"
+}
+''';
+  }
+
+  /// Mengisikan {is_plant, reason, plant_type, disease_name, disease_code, confidence, description, recommendation, prevention}
   Future<Map<String, dynamic>> analyzeWithGeminiVision(File imageFile) async {
     final apiKey = EnvConfig.geminiApiKey;
     if (apiKey.isEmpty) {
@@ -168,32 +209,7 @@ class PestScannerService {
       'gemini-3.8-flash',
     ];
 
-    const promptText = '''
-Kamu adalah pakar kecerdasan buatan khusus pertanian (Plant Pathology & Crop Expert).
-Tugasmu adalah menganalisis foto yang diunggah pengguna.
-
-Lakukan dua langkah validasi:
-1. PERIKSA APAKAH GAMBAR INI MERUPAKAN TANAMAN, DAUN, ATAU HASIL PERTANIAN/PERKEBUNAN.
-   - Jika gambar BUKAN tanaman/daun (misalnya foto selfie manusia, mobil/motor, gedung, hewan peliharaan, sepatu, pakaian, dokumen, peralatan rumah tangga, dll.), set `is_plant` menjadi `false` dan berikan alasan singkat.
-2. JIKA INI MERUPAKAN TANAMAN/DAUN:
-   - Set `is_plant` menjadi `true`.
-   - Identifikasi jenis tanaman (misalnya: Tomat, Padi, Teh, Cabai, Jagung, Bawang, dll.).
-   - Diagnosa apakah tanaman Sehat atau Terserang Penyakit/Hama. Berikan nama penyakit/hama secara spesifik (beserta nama lokal/Indonesia yang umum).
-   - Berikan nilai kepastian (confidence: 0.0 sampai 1.0).
-   - Berikan deskripsi singkat gejala, rekomendasi tindakan penanganan, dan langkah pencegahan.
-
-BERIKAN KELUARAN HANYA DALAM FORMAT JSON BERSIH (Strict JSON format tanpa markdown backticks atau teks lain):
-{
-  "is_plant": true,
-  "reason": "Alasan jika bukan tanaman",
-  "plant_type": "Nama Tanaman",
-  "disease_name": "Nama Penyakit atau Sehat",
-  "confidence": 0.95,
-  "description": "Penjelasan singkat gejala",
-  "recommendation": "Tindakan penanganan dan obat/pupuk yang disarankan",
-  "prevention": "Langkah pencegahan"
-}
-''';
+    final promptText = buildGeminiVisionPrompt();
 
     final bodyPayload = jsonEncode({
       'contents': [

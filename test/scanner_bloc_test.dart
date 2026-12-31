@@ -83,5 +83,25 @@ void main() {
 
       expect(recommended, isEmpty);
     });
+
+    test('getRecommendedDrugsForTesting prioritizes valid diseaseCode and rejects crop mismatch', () async {
+      final matched = await scannerBloc.getRecommendedDrugsForTesting(
+        plantType: 'Tomat',
+        finalLabel: 'Busuk Daun (Phytophthora infestans)',
+        searchName: 'Busuk Daun (Phytophthora infestans)',
+        rawLabel: 'Busuk Daun (Phytophthora infestans)',
+        diseaseCode: 'tomato_late_blight',
+      );
+      expect(matched.map((d) => d['id']), contains('ORG-002'));
+
+      final mismatched = await scannerBloc.getRecommendedDrugsForTesting(
+        plantType: 'Padi',
+        finalLabel: 'Penyakit Tidak Dikenal',
+        searchName: 'Penyakit Tidak Dikenal',
+        rawLabel: 'Penyakit Tidak Dikenal',
+        diseaseCode: 'tomato_late_blight',
+      );
+      expect(mismatched, isEmpty);
+    });
   });
 }

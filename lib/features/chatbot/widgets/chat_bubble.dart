@@ -44,77 +44,53 @@ class DrugCatalogLoader {
     }
   }
 
+  static final RegExp _riceMentionRegex =
+      RegExp(r'\b(padi|rice)\b', caseSensitive: false);
+
+  static bool _isRiceRestrictedActiveIngredient(Map<String, dynamic> item) {
+    final bahanAktif = (item['bahan_aktif'] ?? '').toString().toLowerCase();
+    return bahanAktif.contains('klorpirifos') ||
+        bahanAktif.contains('metomil');
+  }
+
   static List<Map<String, dynamic>> findDrugsFromContent(
       String content, List<Map<String, dynamic>> catalog) {
     if (content.isEmpty || catalog.isEmpty) return [];
+
+    // Kartu produk obat HANYA boleh berasal dari tag eksplisit [RECOMMENDED_DRUGS: ...].
+    final tagRegex =
+        RegExp(r'\[RECOMMENDED_DRUGS:\s*(.*?)\]', caseSensitive: false);
+    final tagMatch = tagRegex.firstMatch(content);
+    if (tagMatch == null) return [];
 
     final allowedCatalog =
         catalog.where((item) => !DrugRepository.isProhibited(item)).toList();
     if (allowedCatalog.isEmpty) return [];
 
+    final mentionsRice = _riceMentionRegex.hasMatch(content);
     final matched = <Map<String, dynamic>>[];
 
-    // 1. Tag match [RECOMMENDED_DRUGS: ...]
-    final tagRegex =
-        RegExp(r'\[RECOMMENDED_DRUGS:\s*(.*?)\]', caseSensitive: false);
-    final tagMatch = tagRegex.firstMatch(content);
-    if (tagMatch != null) {
-      final rawList = tagMatch.group(1) ?? '';
-      final names =
-          rawList.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty);
+    final rawList = tagMatch.group(1) ?? '';
+    final names =
+        rawList.split(',').map((e) => e.trim()).where((e) => e.isNotEmpty);
 
-      for (final name in names) {
-        final q = name.toLowerCase();
-        for (final item in allowedCatalog) {
-          final drugName = (item['nama_obat'] ?? item['nama'] ?? '')
-              .toString()
-              .toLowerCase();
-          final id = (item['id'] ?? '').toString().toLowerCase();
-          if (drugName == q ||
-              id == q ||
-              drugName.contains(q) ||
-              q.contains(drugName)) {
-            if (!matched.any((m) => m['id'] == item['id'])) {
-              matched.add(item);
-            }
-          }
-        }
-      }
-      // Jika tag eksplisit sudah ada namun tidak ada produk valid (mis. produk dilarang),
-      // jangan fallback ke pencocokan kata bebas agar kartu produk terlarang tidak muncul.
-      return matched;
-    }
-
-    // 2. Mention scan fallback jika tag belum dicantumkan AI
-    if (matched.isEmpty) {
-      final lowerContent = content.toLowerCase();
+    for (final name in names) {
+      final q = name.toLowerCase();
       for (final item in allowedCatalog) {
-        final drugName =
-            (item['nama_obat'] ?? item['nama'] ?? '').toString().toLowerCase();
-        if (drugName.length >= 5 && lowerContent.contains(drugName)) {
+        if (mentionsRice && _isRiceRestrictedActiveIngredient(item)) {
+          continue;
+        }
+        final drugName = (item['nama_obat'] ?? item['nama'] ?? '')
+            .toString()
+            .toLowerCase();
+        final id = (item['id'] ?? '').toString().toLowerCase();
+        if ((drugName.isNotEmpty &&
+                (drugName == q ||
+                    drugName.contains(q) ||
+                    q.contains(drugName))) ||
+            (id.isNotEmpty && id == q)) {
           if (!matched.any((m) => m['id'] == item['id'])) {
             matched.add(item);
-          }
-        }
-      }
-    }
-
-    // 3. Match pencarian berdasarkan bahan aktif (Active Ingredient)
-    if (matched.isEmpty) {
-      final lowerContent = content.toLowerCase();
-      for (final item in allowedCatalog) {
-        final bahanAktif = (item['bahan_aktif'] ?? '').toString().toLowerCase();
-        if (bahanAktif.isNotEmpty) {
-          final words = bahanAktif
-              .split(RegExp(r'[\s%,/]+'))
-              .where((w) => w.length >= 4 && !RegExp(r'^\d+$').hasMatch(w));
-          for (final word in words) {
-            if (lowerContent.contains(word)) {
-              if (!matched.any((m) => m['id'] == item['id'])) {
-                matched.add(item);
-                if (matched.length >= 4) break;
-              }
-            }
           }
         }
       }

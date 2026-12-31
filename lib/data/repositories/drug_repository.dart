@@ -70,6 +70,10 @@ class DrugRepository {
         'bacterial spot (bercak bakteri)',
         'bacterial spot',
         'bercak bakteri',
+        'bercak daun bakteri',
+        'bercak bakteri tomat',
+        'xanthomonas campestris',
+        'xanthomonas',
       ],
       keywords: [
         'bercak bakteri',
@@ -85,6 +89,11 @@ class DrugRepository {
         'early blight (hawar awal / alternaria)',
         'early blight',
         'hawar awal',
+        'hawar daun awal',
+        'bercak kering',
+        'bercak daun awal',
+        'alternaria solani',
+        'alternaria',
       ],
       keywords: [
         'alternaria',
@@ -102,6 +111,11 @@ class DrugRepository {
         'late blight (hawar lambat / phytophthora)',
         'late blight',
         'hawar lambat',
+        'hawar daun lambat',
+        'busuk daun',
+        'busuk daun tomat',
+        'phytophthora infestans',
+        'phytophthora',
       ],
       keywords: [
         'phytophthora',
@@ -119,6 +133,11 @@ class DrugRepository {
         'leaf mold (jamur daun)',
         'leaf mold',
         'jamur daun',
+        'jamur daun tomat',
+        'kapang daun',
+        'passalora fulva',
+        'fulvia fulva',
+        'cladosporium fulvum',
       ],
       keywords: [
         'leaf mold',
@@ -137,6 +156,9 @@ class DrugRepository {
         'septoria leaf spot (bercak daun septoria)',
         'septoria leaf spot',
         'bercak daun septoria',
+        'bercak septoria',
+        'septoria lycopersici',
+        'septoria',
       ],
       keywords: [
         'septoria',
@@ -150,7 +172,12 @@ class DrugRepository {
         'tomato_spider_mites_two_spotted_spider_mite',
         'spider mites (tungau laba-laba)',
         'spider mites',
+        'two spotted spider mite',
         'tungau laba-laba',
+        'tungau merah',
+        'tungau',
+        'hama tungau',
+        'tetranychus urticae',
       ],
       keywords: [
         'tungau',
@@ -167,6 +194,9 @@ class DrugRepository {
         'target spot (bercak target)',
         'target spot',
         'bercak target',
+        'bercak target tomat',
+        'corynespora cassiicola',
+        'corynespora',
       ],
       keywords: [
         'target spot',
@@ -183,6 +213,10 @@ class DrugRepository {
         'tomato yellow leaf curl virus (virus kuning keriting)',
         'tomato yellow leaf curl virus',
         'virus kuning keriting',
+        'virus kuning',
+        'keriting kuning',
+        'daun keriting kuning',
+        'tylcv',
       ],
       keywords: [],
     ),
@@ -195,6 +229,9 @@ class DrugRepository {
         'tomato mosaic virus (virus mosaik)',
         'tomato mosaic virus',
         'virus mosaik',
+        'virus mosaik tomat',
+        'mosaik tomat',
+        'tmv',
       ],
       keywords: [],
     ),
@@ -210,6 +247,11 @@ class DrugRepository {
         'brown spot (bercak cokelat)',
         'bercak cokelat',
         'bercak coklat',
+        'bercak daun cokelat',
+        'bercak daun coklat',
+        'bercak cokelat padi',
+        'bipolaris oryzae',
+        'helminthosporium oryzae',
       ],
       keywords: [
         'helminthosporium',
@@ -228,6 +270,12 @@ class DrugRepository {
         'leaf_blast',
         'leaf blast (blas daun)',
         'blas daun',
+        'blast daun',
+        'blas padi',
+        'penyakit blas',
+        'blas',
+        'pyricularia oryzae',
+        'magnaporthe oryzae',
       ],
       keywords: [
         'magnaporthe',
@@ -247,6 +295,9 @@ class DrugRepository {
         'leaf_scald',
         'leaf scald (gosong daun / hawar pelepah daun)',
         'gosong daun',
+        'gosong daun padi',
+        'microdochium oryzae',
+        'monographella albescens',
       ],
       keywords: [
         'leaf scald',
@@ -265,6 +316,10 @@ class DrugRepository {
         'narrow brown spot',
         'narrow brown spot (bercak cokelat sempit)',
         'bercak cokelat sempit',
+        'bercak coklat sempit',
+        'bercak daun cokelat sempit',
+        'cercospora janseana',
+        'cercospora oryzae',
       ],
       keywords: [
         'cercospora',
@@ -282,7 +337,9 @@ class DrugRepository {
         'neck blast',
         'neck blast (blas leher / patah leher)',
         'blas leher',
+        'blas leher padi',
         'patah leher',
+        'patah leher padi',
       ],
       keywords: [
         'magnaporthe',
@@ -302,6 +359,9 @@ class DrugRepository {
         'hispa',
         'hispa (hama hispa daun padi)',
         'hama hispa daun padi',
+        'hama hispa',
+        'hispa padi',
+        'dicladispa armigera',
       ],
       keywords: [
         'hispa',
@@ -316,8 +376,12 @@ class DrugRepository {
         'bacterial leaf blight',
         'bacterial_leaf_blight',
         'hawar daun bakteri',
+        'hawar daun bakteri padi',
         'bacterial leaf blight (hawar daun bakteri)',
         'kresek',
+        'penyakit kresek',
+        'xanthomonas oryzae',
+        'blb',
       ],
       keywords: [
         'hawar bakteri',
@@ -334,7 +398,10 @@ class DrugRepository {
         'sheath blight',
         'sheath_blight',
         'hawar pelepah',
+        'hawar pelepah padi',
+        'busuk pelepah',
         'sheath blight (hawar pelepah)',
+        'rhizoctonia solani',
       ],
       keywords: [
         'hawar pelepah',
@@ -352,6 +419,8 @@ class DrugRepository {
         'anthracnose',
         'anthracnose (antraknosa)',
         'antraknosa',
+        'antraknosa teh',
+        'colletotrichum',
       ],
       keywords: [
         'antraknosa',
@@ -370,6 +439,10 @@ class DrugRepository {
         'algal_leaf_spot',
         'algal leaf spot (bercak daun alga)',
         'bercak daun alga',
+        'bercak alga',
+        'karat merah teh',
+        'cephaleuros virescens',
+        'cephaleuros',
       ],
       keywords: [
         'alga',
@@ -385,6 +458,8 @@ class DrugRepository {
         'bird_eye_spot',
         'bird eye spot (bercak mata burung)',
         'bercak mata burung',
+        'bercak mata burung teh',
+        'cercospora theae',
       ],
       keywords: [
         'cercospora',
@@ -401,6 +476,10 @@ class DrugRepository {
         'brown_blight',
         'brown blight (hawar cokelat)',
         'hawar cokelat',
+        'hawar coklat',
+        'hawar cokelat teh',
+        'bercak cokelat teh',
+        'bercak coklat teh',
       ],
       keywords: [
         'colletotrichum',
@@ -418,6 +497,8 @@ class DrugRepository {
         'red_leaf_spot',
         'red leaf spot (bercak daun merah)',
         'bercak daun merah',
+        'bercak merah',
+        'bercak daun merah teh',
       ],
       keywords: [
         'red leaf spot',
@@ -435,6 +516,10 @@ class DrugRepository {
         'gray blight',
         'gray_blight',
         'hawar kelabu',
+        'hawar kelabu teh',
+        'bercak kelabu',
+        'pestalotiopsis theae',
+        'pestalotiopsis',
       ],
       keywords: [
         'pestalotiopsis',
@@ -451,6 +536,8 @@ class DrugRepository {
         'white spot',
         'white_spot',
         'bercak putih',
+        'bercak putih teh',
+        'phyllosticta theaefolia',
       ],
       keywords: [
         'white spot',
@@ -477,11 +564,19 @@ class DrugRepository {
   }
 
   /// Parse phi_hari menjadi integer positif atau null.
+  /// Mengembalikan null untuk nilai 0, negatif, atau tidak valid.
   static int? parsePhiHari(dynamic value) {
     if (value == null) return null;
-    if (value is int) return value;
-    if (value is num) return value.toInt();
-    return int.tryParse(value.toString().trim());
+    int? parsed;
+    if (value is int) {
+      parsed = value;
+    } else if (value is num) {
+      parsed = value.toInt();
+    } else {
+      parsed = int.tryParse(value.toString().trim());
+    }
+    if (parsed == null || parsed <= 0) return null;
+    return parsed;
   }
 
   /// Normalisasi status_izin dengan default 'belum_diverifikasi'.
@@ -491,51 +586,173 @@ class DrugRepository {
     return text.isEmpty ? statusUnverified : text;
   }
 
-  /// Cari profil penyakit eksplisit berdasarkan tanaman dan daftar label kandidat.
-  /// Mengembalikan null jika sehat, tidak terdeteksi, atau tidak dikenal.
+  /// Daftar tertutup canonicalId per tanaman untuk prompt Gemini Vision & validasi.
+  static Map<String, List<String>> get supportedDiseaseCodesByCrop {
+    final map = <String, List<String>>{};
+    for (final profile in supportedDiseaseProfiles) {
+      map.putIfAbsent(profile.crop, () => []).add(profile.canonicalId);
+    }
+    return map;
+  }
+
+  /// Normalisasi label penyakit (huruf kecil, tangani spasi, underscore, tanda hubung, tanda kurung).
+  static String normalizeDiseaseLabel(String value) {
+    return value
+        .toLowerCase()
+        .replaceAll(RegExp(r'[_/\-]+'), ' ')
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
+  /// Validasi disease_code terhadap registry penyakit dan kecocokan tanaman.
+  /// Mengembalikan null jika kosong, tidak terdaftar, atau tidak cocok dengan tanaman.
+  static DiseaseProfile? resolveDiseaseCode({
+    required String plantType,
+    required String? diseaseCode,
+  }) {
+    final crop = plantType.trim().toLowerCase();
+    final code = diseaseCode?.trim().toLowerCase() ?? '';
+    if (crop.isEmpty || code.isEmpty) return null;
+
+    for (final profile in supportedDiseaseProfiles) {
+      if (profile.canonicalId == code) {
+        return profile.crop == crop ? profile : null;
+      }
+    }
+    return null;
+  }
+
+  static bool _isHealthyOrUndetected(String rawLabel) {
+    final normalized = normalizeDiseaseLabel(rawLabel);
+    if (normalized.isEmpty) return false;
+    return normalized == 'sehat' ||
+        normalized == 'healthy' ||
+        normalized.split(' ').contains('healthy') ||
+        normalized == 'tidak terdeteksi' ||
+        normalized == 'tidak diketahui';
+  }
+
+  static Set<DiseaseProfile> _matchProfilesForSingleLabel(
+    String crop,
+    String rawLabel,
+  ) {
+    final full = normalizeDiseaseLabel(rawLabel);
+    if (full.isEmpty) return const {};
+
+    final cropProfiles =
+        supportedDiseaseProfiles.where((p) => p.crop == crop).toList();
+    if (cropProfiles.isEmpty) return const {};
+
+    // 1. Kecocokan eksak penuh setelah normalisasi.
+    final fullMatches = <DiseaseProfile>{};
+    for (final profile in cropProfiles) {
+      for (final alias in profile.aliases) {
+        if (normalizeDiseaseLabel(alias) == full) {
+          fullMatches.add(profile);
+          break;
+        }
+      }
+    }
+    if (fullMatches.isNotEmpty) {
+      return fullMatches;
+    }
+
+    // 2. Ekstrak bagian luar/dalam tanda kurung atau pemisah '/' / ',' secara eksak
+    // (tanpa loose token matching).
+    final segments = <String>{};
+    final parenRegex = RegExp(r'\(([^)]*)\)');
+    if (parenRegex.hasMatch(rawLabel)) {
+      final outside = rawLabel.replaceAll(parenRegex, ' ');
+      for (final part in outside.split(RegExp(r'[/,]'))) {
+        final norm = normalizeDiseaseLabel(part);
+        if (norm.isNotEmpty) segments.add(norm);
+      }
+      for (final match in parenRegex.allMatches(rawLabel)) {
+        final inside = match.group(1) ?? '';
+        for (final part in inside.split(RegExp(r'[/,]'))) {
+          final norm = normalizeDiseaseLabel(part);
+          if (norm.isNotEmpty) segments.add(norm);
+        }
+      }
+    } else if (rawLabel.contains('/') || rawLabel.contains(',')) {
+      for (final part in rawLabel.split(RegExp(r'[/,]'))) {
+        final norm = normalizeDiseaseLabel(part);
+        if (norm.isNotEmpty) segments.add(norm);
+      }
+    }
+
+    if (segments.isEmpty) return const {};
+
+    final segmentMatches = <DiseaseProfile>{};
+    for (final segment in segments) {
+      for (final profile in cropProfiles) {
+        for (final alias in profile.aliases) {
+          if (normalizeDiseaseLabel(alias) == segment) {
+            segmentMatches.add(profile);
+            break;
+          }
+        }
+      }
+    }
+    return segmentMatches;
+  }
+
+  /// Cari profil penyakit eksplisit berdasarkan tanaman, disease_code opsional,
+  /// dan daftar label kandidat.
+  /// Mengembalikan null jika sehat, tidak terdeteksi, tidak dikenal, atau ambigu (>1 penyakit).
   static DiseaseProfile? classifyDisease({
     required String plantType,
     required List<String> diseaseLabels,
+    String? diseaseCode,
   }) {
     final crop = plantType.trim().toLowerCase();
     if (crop.isEmpty) return null;
 
-    final normalizedLabels = diseaseLabels
-        .map((l) => l.trim().toLowerCase())
-        .where((l) => l.isNotEmpty)
-        .toList();
-
-    if (normalizedLabels.isEmpty) return null;
-
-    for (final label in normalizedLabels) {
-      if (label == 'sehat' ||
-          label == 'healthy' ||
-          label.contains('healthy') ||
-          label == 'tidak terdeteksi') {
+    for (final label in diseaseLabels) {
+      if (_isHealthyOrUndetected(label)) {
         return null;
       }
     }
 
-    for (final label in normalizedLabels) {
-      for (final profile in supportedDiseaseProfiles) {
-        if (profile.crop != crop) continue;
-        if (profile.aliases.contains(label)) {
-          return profile;
-        }
-      }
+    // 1. Gunakan disease_code yang tervalidasi terhadap registry & tanaman sebagai kandidat pertama.
+    final byCode = resolveDiseaseCode(
+      plantType: plantType,
+      diseaseCode: diseaseCode,
+    );
+    if (byCode != null) {
+      return byCode;
     }
 
-    return null;
+    // 2. Cocokkan daftar label kandidat menggunakan normalisasi & alias eksak.
+    // Jika suatu label (atau gabungan label) cocok dengan lebih dari satu penyakit, kembalikan null.
+    final matchedProfiles = <DiseaseProfile>{};
+    for (final rawLabel in diseaseLabels) {
+      if (rawLabel.trim().isEmpty) continue;
+      final matches = _matchProfilesForSingleLabel(crop, rawLabel);
+      if (matches.length > 1) {
+        return null;
+      }
+      matchedProfiles.addAll(matches);
+    }
+
+    if (matchedProfiles.length != 1) {
+      return null;
+    }
+
+    return matchedProfiles.first;
   }
 
   /// Mengembalikan true jika penyakit yang terdeteksi disebabkan oleh virus.
   static bool isViralDisease({
     required String plantType,
     required List<String> diseaseLabels,
+    String? diseaseCode,
   }) {
     final profile = classifyDisease(
       plantType: plantType,
       diseaseLabels: diseaseLabels,
+      diseaseCode: diseaseCode,
     );
     if (profile != null) {
       return profile.pathogenType == PathogenType.virus;
@@ -550,10 +767,12 @@ class DrugRepository {
     required List<Map<String, dynamic>> catalog,
     required String plantType,
     required List<String> diseaseLabels,
+    String? diseaseCode,
   }) {
     final profile = classifyDisease(
       plantType: plantType,
       diseaseLabels: diseaseLabels,
+      diseaseCode: diseaseCode,
     );
     if (profile == null) return const [];
 
@@ -605,10 +824,12 @@ class DrugRepository {
   Future<List<Map<String, dynamic>>> recommendDrugs({
     required String plantType,
     required List<String> diseaseLabels,
+    String? diseaseCode,
   }) async {
     final profile = classifyDisease(
       plantType: plantType,
       diseaseLabels: diseaseLabels,
+      diseaseCode: diseaseCode,
     );
     if (profile == null || profile.pathogenType == PathogenType.virus) {
       return const [];
@@ -619,6 +840,7 @@ class DrugRepository {
       catalog: catalog,
       plantType: plantType,
       diseaseLabels: diseaseLabels,
+      diseaseCode: diseaseCode,
     );
   }
 

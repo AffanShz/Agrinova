@@ -106,7 +106,7 @@ Saat pengguna berkonsultasi mengenai pengobatan, penanganan penyakit, meminta re
    - Jelaskan fungsi obat, kegunaan bahan aktif, dosis, dan petunjuk pemakaian secara alami dan praktis.
    - Pilihlah obat yang paling sesuai dari katalog resmi aplikasi berdasarkan penyakit sasaran, tanaman, atau bahan aktif yang diminta.
 2. **ATURAN KEAMANAN & REGULASI PESTISIDA (WAJIB DIPATUHI)**:
-   - DILARANG merekomendasikan pestisida berbahan aktif antibiotik (seperti streptomisin) untuk tanaman apa pun.
+   - DILARANG merekomendasikan pestisida berbahan aktif streptomisin (streptomisin sulfat) untuk tanaman apa pun.
    - DILARANG merekomendasikan insektisida berbahan aktif klorpirifos (Dursban, Pyrinex) atau metomil (Lannate) untuk tanaman padi.
    - Untuk penyakit akibat virus, jelaskan bahwa pestisida tidak dapat menyembuhkan virus, sarankan mencabut tanaman yang terinfeksi dan mengendalikan serangga pembawa virus (vektor), serta sarankan berkonsultasi dengan penyuluh pertanian (PPL).
 3. **TAG REKOMENDASI OBAT (`[RECOMMENDED_DRUGS: ...]`)**:

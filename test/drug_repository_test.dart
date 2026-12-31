@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:agrinova/core/services/cache_service.dart';
+import 'package:agrinova/data/datasources/pest_scanner_service.dart';
 import 'package:agrinova/data/repositories/drug_repository.dart';
 import 'package:agrinova/features/chatbot/widgets/chat_bubble.dart';
 import 'package:agrinova/features/scanner/bloc/scanner_bloc.dart';
@@ -647,6 +648,250 @@ void main() {
       expect(
         await repo.recommendDrugs(
             plantType: 'Padi', diseaseLabels: ['Tidak Terdeteksi']),
+        isEmpty,
+      );
+      expect(
+        await repo.recommendDrugs(
+            plantType: 'Padi', diseaseLabels: ['Tidak Diketahui']),
+        isEmpty,
+      );
+    });
+
+    test('parsePhiHari returns null for zero, negative, or invalid values and positive int otherwise',
+        () {
+      expect(DrugRepository.parsePhiHari(null), isNull);
+      expect(DrugRepository.parsePhiHari(0), isNull);
+      expect(DrugRepository.parsePhiHari(-1), isNull);
+      expect(DrugRepository.parsePhiHari(-14), isNull);
+      expect(DrugRepository.parsePhiHari(0.0), isNull);
+      expect(DrugRepository.parsePhiHari(-2.5), isNull);
+      expect(DrugRepository.parsePhiHari('0'), isNull);
+      expect(DrugRepository.parsePhiHari('-5'), isNull);
+      expect(DrugRepository.parsePhiHari('abc'), isNull);
+      expect(DrugRepository.parsePhiHari(''), isNull);
+
+      expect(DrugRepository.parsePhiHari(7), equals(7));
+      expect(DrugRepository.parsePhiHari('14'), equals(14));
+      expect(DrugRepository.parsePhiHari(7.0), equals(7));
+    });
+
+    test('Gemini Vision prompt includes disease_code and closed list of canonicalId values per crop',
+        () {
+      final prompt = PestScannerService.buildGeminiVisionPrompt();
+      expect(prompt, contains('"disease_code": null'));
+      for (final profile in DrugRepository.supportedDiseaseProfiles) {
+        expect(
+          prompt,
+          contains(profile.canonicalId),
+          reason: 'Gemini Vision prompt must include ${profile.canonicalId}',
+        );
+      }
+    });
+
+    test('validates disease_code against registry and crop, prioritizing valid code over free text',
+        () async {
+      final repo = DrugRepository(cacheService: cacheService);
+
+      // Valid disease_code for matching crop works even when free-text label is unrecognized
+      final byValidCode = await repo.recommendDrugs(
+        plantType: 'Tomat',
+        diseaseCode: 'tomato_late_blight',
+        diseaseLabels: ['Gejala bercak tidak standar dari AI'],
+      );
+      expect(
+        byValidCode.map((d) => d['id']).toSet(),
+        equals({
+          'FNG-001',
+          'FNG-002',
+          'FNG-005',
+          'FNG-008',
+          'FNG-011',
+          'FNG-015',
+          'ORG-002',
+        }),
+      );
+
+      // Crop mismatch must be rejected
+      expect(
+        DrugRepository.resolveDiseaseCode(
+          plantType: 'Padi',
+          diseaseCode: 'tomato_late_blight',
+        ),
+        isNull,
+      );
+      expect(
+        await repo.recommendDrugs(
+          plantType: 'Padi',
+          diseaseCode: 'tomato_late_blight',
+          diseaseLabels: const [],
+        ),
+        isEmpty,
+      );
+
+      // Unknown disease_code must be rejected
+      expect(
+        DrugRepository.resolveDiseaseCode(
+          plantType: 'Tomat',
+          diseaseCode: 'non_existent_code',
+        ),
+        isNull,
+      );
+      expect(
+        await repo.recommendDrugs(
+          plantType: 'Tomat',
+          diseaseCode: 'non_existent_code',
+          diseaseLabels: const ['Penyakit Tidak Dikenal'],
+        ),
+        isEmpty,
+      );
+    });
+
+    test('matches normalized labels and Indonesian aliases with expected drug IDs',
+        () async {
+      final repo = DrugRepository(cacheService: cacheService);
+
+      // 'Busuk Daun (Phytophthora infestans)' -> Tomat Late Blight
+      final lateBlight = await repo.recommendDrugs(
+        plantType: 'Tomat',
+        diseaseLabels: ['Busuk Daun (Phytophthora infestans)'],
+      );
+      expect(
+        lateBlight.map((d) => d['id']).toSet(),
+        equals({
+          'FNG-001',
+          'FNG-002',
+          'FNG-005',
+          'FNG-008',
+          'FNG-011',
+          'FNG-015',
+          'ORG-002',
+        }),
+      );
+
+      // 'Blas Padi' -> Padi Leaf Blast
+      final blasPadi = await repo.recommendDrugs(
+        plantType: 'Padi',
+        diseaseLabels: ['Blas Padi'],
+      );
+      expect(
+        blasPadi.map((d) => d['id']).toSet(),
+        equals({'FNG-004', 'FNG-009', 'FNG-012', 'FNG-013', 'FNG-014'}),
+      );
+
+      // 'Hawar Daun Bakteri' and parenthetical scientific form -> Padi Bacterial Leaf Blight
+      final hdb = await repo.recommendDrugs(
+        plantType: 'Padi',
+        diseaseLabels: ['Hawar Daun Bakteri'],
+      );
+      expect(
+        hdb.map((d) => d['id']).toSet(),
+        equals({'BAK-002', 'BAK-003', 'ORG-005'}),
+      );
+      final hdbParen = await repo.recommendDrugs(
+        plantType: 'Padi',
+        diseaseLabels: ['Hawar Daun Bakteri (Xanthomonas oryzae)'],
+      );
+      expect(
+        hdbParen.map((d) => d['id']).toSet(),
+        equals({'BAK-002', 'BAK-003', 'ORG-005'}),
+      );
+
+      // 'Tungau Merah' -> Tomat Spider Mites
+      final tungauMerah = await repo.recommendDrugs(
+        plantType: 'Tomat',
+        diseaseLabels: ['Tungau Merah'],
+      );
+      expect(
+        tungauMerah.map((d) => d['id']).toSet(),
+        equals({'AKA-001', 'AKA-002', 'AKA-003', 'AKA-004', 'AKA-005'}),
+      );
+
+      // Additional expected drug ID assertions across crops
+      final bacterialSpot = await repo.recommendDrugs(
+        plantType: 'Tomat',
+        diseaseLabels: ['Tomato_Bacterial_spot'],
+      );
+      expect(bacterialSpot.map((d) => d['id']).toSet(), equals({'BAK-002'}));
+
+      final sheathBlight = await repo.recommendDrugs(
+        plantType: 'Padi',
+        diseaseLabels: ['Hawar_Pelepah'],
+      );
+      expect(
+        sheathBlight.map((d) => d['id']).toSet(),
+        equals({'FNG-004', 'FNG-012', 'FNG-013', 'ORG-002', 'ORG-005'}),
+      );
+
+      final teaAnthracnose = await repo.recommendDrugs(
+        plantType: 'Teh',
+        diseaseLabels: ['Antraknosa'],
+      );
+      expect(
+        teaAnthracnose.map((d) => d['id']).toSet(),
+        equals({'FNG-003', 'FNG-006', 'FNG-007'}),
+      );
+    });
+
+    test('returns empty for ambiguous labels matching more than one disease or loose tokens',
+        () async {
+      final repo = DrugRepository(cacheService: cacheService);
+
+      // Parenthetical conflict: Early Blight vs Phytophthora infestans (Late Blight)
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Tomat',
+          diseaseLabels: ['Early Blight (Phytophthora infestans)'],
+        ),
+        isNull,
+      );
+      expect(
+        await repo.recommendDrugs(
+          plantType: 'Tomat',
+          diseaseLabels: ['Early Blight (Phytophthora infestans)'],
+        ),
+        isEmpty,
+      );
+
+      // Slash-separated conflict: Busuk Daun (Late Blight) / Bercak Bakteri (Bacterial Spot)
+      expect(
+        await repo.recommendDrugs(
+          plantType: 'Tomat',
+          diseaseLabels: ['Busuk Daun / Bercak Bakteri'],
+        ),
+        isEmpty,
+      );
+
+      // Slash-separated conflict on Padi: Blas Daun / Hawar Pelepah
+      expect(
+        await repo.recommendDrugs(
+          plantType: 'Padi',
+          diseaseLabels: ['Blas Daun / Hawar Pelepah'],
+        ),
+        isEmpty,
+      );
+
+      // Conflicting multiple candidate labels
+      expect(
+        await repo.recommendDrugs(
+          plantType: 'Tomat',
+          diseaseLabels: ['Tomato_Early_blight', 'Tomato_Late_blight'],
+        ),
+        isEmpty,
+      );
+
+      // Loose tokens must NOT match
+      expect(
+        await repo.recommendDrugs(
+          plantType: 'Tomat',
+          diseaseLabels: ['Hawar Daun'],
+        ),
+        isEmpty,
+      );
+      expect(
+        await repo.recommendDrugs(
+          plantType: 'Padi',
+          diseaseLabels: ['Bercak'],
+        ),
         isEmpty,
       );
     });

@@ -854,10 +854,15 @@ class ScannerView extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 20),
-          ] else if (!isHealthy && state.label != 'Tidak Terdeteksi') ...[
+          ] else if (NoDrugMatchNotice.shouldShow(
+            diseaseLabel: state.label,
+            recommendedDrugs: state.recommendedDrugs,
+            catalogLoadFailed: state.drugCatalogLoadFailed,
+          )) ...[
             NoDrugMatchNotice(
               plantType: state.plantType,
               diseaseLabels: [state.label],
+              diseaseCode: state.diseaseCode,
             ),
             const SizedBox(height: 20),
           ],
