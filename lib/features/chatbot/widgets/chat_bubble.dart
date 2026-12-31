@@ -48,6 +48,10 @@ class DrugCatalogLoader {
       String content, List<Map<String, dynamic>> catalog) {
     if (content.isEmpty || catalog.isEmpty) return [];
 
+    final allowedCatalog =
+        catalog.where((item) => !DrugRepository.isProhibited(item)).toList();
+    if (allowedCatalog.isEmpty) return [];
+
     final matched = <Map<String, dynamic>>[];
 
     // 1. Tag match [RECOMMENDED_DRUGS: ...]
@@ -61,7 +65,7 @@ class DrugCatalogLoader {
 
       for (final name in names) {
         final q = name.toLowerCase();
-        for (final item in catalog) {
+        for (final item in allowedCatalog) {
           final drugName = (item['nama_obat'] ?? item['nama'] ?? '')
               .toString()
               .toLowerCase();
@@ -76,12 +80,15 @@ class DrugCatalogLoader {
           }
         }
       }
+      // Jika tag eksplisit sudah ada namun tidak ada produk valid (mis. produk dilarang),
+      // jangan fallback ke pencocokan kata bebas agar kartu produk terlarang tidak muncul.
+      return matched;
     }
 
     // 2. Mention scan fallback jika tag belum dicantumkan AI
     if (matched.isEmpty) {
       final lowerContent = content.toLowerCase();
-      for (final item in catalog) {
+      for (final item in allowedCatalog) {
         final drugName =
             (item['nama_obat'] ?? item['nama'] ?? '').toString().toLowerCase();
         if (drugName.length >= 5 && lowerContent.contains(drugName)) {
@@ -95,7 +102,7 @@ class DrugCatalogLoader {
     // 3. Match pencarian berdasarkan bahan aktif (Active Ingredient)
     if (matched.isEmpty) {
       final lowerContent = content.toLowerCase();
-      for (final item in catalog) {
+      for (final item in allowedCatalog) {
         final bahanAktif = (item['bahan_aktif'] ?? '').toString().toLowerCase();
         if (bahanAktif.isNotEmpty) {
           final words = bahanAktif

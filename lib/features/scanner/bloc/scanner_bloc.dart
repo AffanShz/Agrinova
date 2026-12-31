@@ -379,79 +379,19 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     required String searchName,
     required String rawLabel,
   }) async {
-    List<Map<String, dynamic>> recommendedDrugs = [];
     if (finalLabel == 'Sehat' || finalLabel == 'Tidak Terdeteksi') {
-      return recommendedDrugs;
+      return const [];
     }
 
     try {
-      final data = await _drugRepository.fetchDrugs();
-
-      final qPlant = plantType.toLowerCase();
-      final qDisease = finalLabel.toLowerCase();
-      final qSearchName = searchName.toLowerCase();
-      final qRawLabel = rawLabel.toLowerCase();
-
-      for (final item in data) {
-        final drug = Map<String, dynamic>.from(item);
-        final sasaranRaw = drug['sasaran'];
-        final tanamanRaw = drug['tanaman'];
-
-        bool matchPlant = false;
-        if (tanamanRaw is List) {
-          matchPlant = tanamanRaw
-              .any((t) => t.toString().toLowerCase().contains(qPlant));
-        } else if (tanamanRaw != null) {
-          matchPlant = tanamanRaw.toString().toLowerCase().contains(qPlant);
-        }
-
-        bool matchDisease = false;
-        final sStr = sasaranRaw is List
-            ? sasaranRaw.join(' ').toLowerCase()
-            : sasaranRaw?.toString().toLowerCase() ?? '';
-
-        if (sStr.contains(qDisease) ||
-            sStr.contains(qSearchName) ||
-            sStr.contains(qRawLabel) ||
-            qDisease.contains(sStr) ||
-            qSearchName.contains(sStr)) {
-          matchDisease = true;
-        } else {
-          final sTokens =
-              sStr.split(RegExp(r'[^a-z0-9]')).where((e) => e.length > 4);
-          for (final t in sTokens) {
-            if (qDisease.contains(t) ||
-                qSearchName.contains(t) ||
-                qRawLabel.contains(t)) {
-              matchDisease = true;
-              break;
-            }
-          }
-        }
-
-        if (matchPlant && matchDisease) {
-          recommendedDrugs.add(drug);
-        }
-      }
-
-      if (recommendedDrugs.isEmpty) {
-        for (final item in data) {
-          final drug = Map<String, dynamic>.from(item);
-          final tanamanRaw = drug['tanaman'];
-          bool matchPlant = false;
-          if (tanamanRaw is List) {
-            matchPlant = tanamanRaw
-                .any((t) => t.toString().toLowerCase().contains(qPlant));
-          } else if (tanamanRaw != null) {
-            matchPlant = tanamanRaw.toString().toLowerCase().contains(qPlant);
-          }
-          if (matchPlant) recommendedDrugs.add(drug);
-        }
-      }
+      return await _drugRepository.recommendDrugs(
+        plantType: plantType,
+        diseaseLabels: [rawLabel, searchName, finalLabel],
+      );
     } catch (e) {
       debugPrint('Error loading recommended drugs: $e');
+      return const [];
     }
-    return recommendedDrugs;
   }
 
   /// Pilih & jalankan model penyakit yang sesuai.

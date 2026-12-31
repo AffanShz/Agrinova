@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:agrinova/core/constants/colors.dart';
+import 'package:agrinova/widgets/no_drug_match_notice.dart';
 import '../../../data/models/prediction_history.dart';
 import '../../../data/datasources/pest_services.dart';
 import '../../../data/repositories/drug_repository.dart';
@@ -63,59 +64,10 @@ class _HistoryDetailScreenState extends State<HistoryDetailScreen> {
 
       try {
         final drugRepository = _resolveDrugRepository();
-        final data = await drugRepository.fetchDrugs();
-
-        final qPlant = item.plantType.toLowerCase();
-        final qDisease = item.disease.toLowerCase();
-
-        for (final entry in data) {
-          final drug = Map<String, dynamic>.from(entry);
-          final tanamanRaw = drug['tanaman'];
-          final sasaranRaw = drug['sasaran'];
-
-          bool matchPlant = false;
-          if (tanamanRaw is List) {
-            matchPlant = tanamanRaw
-                .any((t) => t.toString().toLowerCase().contains(qPlant));
-          } else if (tanamanRaw != null) {
-            matchPlant = tanamanRaw.toString().toLowerCase().contains(qPlant);
-          }
-
-          bool matchDisease = false;
-          final sStr = sasaranRaw is List
-              ? sasaranRaw.join(' ').toLowerCase()
-              : sasaranRaw?.toString().toLowerCase() ?? '';
-
-          if (sStr.contains(qDisease) || qDisease.contains(sStr)) {
-            matchDisease = true;
-          } else {
-            final sTokens =
-                sStr.split(RegExp(r'[^a-z0-9]')).where((e) => e.length > 4);
-            for (final t in sTokens) {
-              if (qDisease.contains(t)) {
-                matchDisease = true;
-                break;
-              }
-            }
-          }
-
-          if (matchPlant && matchDisease) drugs.add(drug);
-        }
-
-        if (drugs.isEmpty) {
-          for (final entry in data) {
-            final drug = Map<String, dynamic>.from(entry);
-            final tanamanRaw = drug['tanaman'];
-            bool matchPlant = false;
-            if (tanamanRaw is List) {
-              matchPlant = tanamanRaw
-                  .any((t) => t.toString().toLowerCase().contains(qPlant));
-            } else if (tanamanRaw != null) {
-              matchPlant = tanamanRaw.toString().toLowerCase().contains(qPlant);
-            }
-            if (matchPlant) drugs.add(drug);
-          }
-        }
+        drugs = await drugRepository.recommendDrugs(
+          plantType: item.plantType,
+          diseaseLabels: [item.disease],
+        );
       } catch (_) {}
     }
 
@@ -583,6 +535,12 @@ class _HistoryDetailScreenState extends State<HistoryDetailScreen> {
                           );
                         },
                       ),
+                    ),
+                    const SizedBox(height: 20),
+                  ] else if (!isHealthy && item.disease != 'Tidak Terdeteksi') ...[
+                    NoDrugMatchNotice(
+                      plantType: item.plantType,
+                      diseaseLabels: [item.disease],
                     ),
                     const SizedBox(height: 20),
                   ],

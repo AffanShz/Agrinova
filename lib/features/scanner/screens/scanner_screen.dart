@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:agrinova/core/constants/colors.dart';
+import 'package:agrinova/widgets/no_drug_match_notice.dart';
 import '../bloc/scanner_bloc.dart';
 import '../bloc/scanner_event.dart';
 import '../bloc/scanner_state.dart';
@@ -852,7 +853,13 @@ class ScannerView extends StatelessWidget {
                 },
               ),
             ),
-            const SizedBox(height: 24),
+            const SizedBox(height: 20),
+          ] else if (!isHealthy && state.label != 'Tidak Terdeteksi') ...[
+            NoDrugMatchNotice(
+              plantType: state.plantType,
+              diseaseLabels: [state.label],
+            ),
+            const SizedBox(height: 20),
           ],
 
           // Tombol Konsultasi ke Chatbot AI Asisten Tani

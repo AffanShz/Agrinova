@@ -1,7 +1,9 @@
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:agrinova/core/constants/colors.dart';
+import 'package:agrinova/data/repositories/drug_repository.dart';
 import 'package:agrinova/widgets/skeleton_container.dart';
 
 class DrugDetailScreen extends StatefulWidget {
@@ -59,6 +61,13 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
     if (text.isEmpty || text == '-') return null;
     return text;
   }
+
+  /// Status izin edar produk (default: belum_diverifikasi).
+  String get _statusIzin =>
+      DrugRepository.normalizeStatusIzin(widget.drug['status_izin']);
+
+  /// Masa tunggu panen (PHI) dalam hari, null jika tidak tersedia.
+  int? get _phiHari => DrugRepository.parsePhiHari(widget.drug['phi_hari']);
 
   /// Link pembelian dari JSON (mis. hyperlink Shopee). Null jika tidak tersedia.
   String? get _purchaseUrl {
@@ -322,6 +331,8 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
                     const SizedBox(height: 16),
                     _buildSafetyWarningCard(_warningText!),
                   ],
+                  const SizedBox(height: 12),
+                  _buildPermitAndPhiCard(),
                   const SizedBox(height: 20),
 
                   // Tab Navigation
@@ -439,6 +450,134 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
               fontWeight: isSevere ? FontWeight.w500 : FontWeight.w400,
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  /// Kartu status izin edar dan masa tunggu panen (PHI) di dekat kartu peringatan keamanan.
+  Widget _buildPermitAndPhiCard() {
+    final isProhibited = _statusIzin == DrugRepository.statusProhibited;
+    final phiHari = _phiHari;
+    final accentColor =
+        isProhibited ? Colors.red.shade800 : Colors.blueGrey.shade700;
+    final badgeBg =
+        isProhibited ? Colors.red.shade100 : Colors.amber.shade100;
+    final badgeTextColor =
+        isProhibited ? Colors.red.shade900 : Colors.brown.shade800;
+
+    return Container(
+      key: const Key('drug_permit_status_card'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: isProhibited ? Colors.red.shade300 : Colors.grey.shade300,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    isProhibited
+                        ? Icons.block_outlined
+                        : Icons.fact_check_outlined,
+                    size: 18,
+                    color: accentColor,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'drugs.permit_status_title'.tr(),
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                      color: accentColor,
+                    ),
+                  ),
+                ],
+              ),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text(
+                  isProhibited
+                      ? 'drugs.permit_status_prohibited_label'.tr()
+                      : 'drugs.permit_status_unverified_label'.tr(),
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.bold,
+                    color: badgeTextColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            isProhibited
+                ? 'drugs.permit_status_prohibited_desc'.tr()
+                : 'drugs.permit_status_unverified_desc'.tr(),
+            style: TextStyle(
+              fontSize: 13,
+              color: Colors.grey.shade800,
+              height: 1.45,
+            ),
+          ),
+          if (phiHari != null) ...[
+            const SizedBox(height: 10),
+            Divider(height: 1, color: Colors.grey.shade200),
+            const SizedBox(height: 10),
+            Row(
+              key: const Key('drug_phi_info'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.schedule_outlined,
+                  size: 18,
+                  color: Colors.teal.shade700,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'drugs.phi_title'.tr(),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey.shade700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'drugs.phi_days'.tr(args: [phiHari.toString()]),
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.teal.shade900,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
         ],
       ),
     );

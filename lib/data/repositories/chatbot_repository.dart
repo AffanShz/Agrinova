@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
 import 'package:agrinova/core/services/cache_service.dart';
 import 'package:agrinova/data/datasources/chatbot_service.dart';
@@ -104,14 +105,19 @@ Saat pengguna berkonsultasi mengenai pengobatan, penanganan penyakit, meminta re
 1. **ANALISIS PENCARIAN OBAT & BAHAN AKTIF**:
    - Jelaskan fungsi obat, kegunaan bahan aktif, dosis, dan petunjuk pemakaian secara alami dan praktis.
    - Pilihlah obat yang paling sesuai dari katalog resmi aplikasi berdasarkan penyakit sasaran, tanaman, atau bahan aktif yang diminta.
-2. **TAG REKOMENDASI OBAT MANDATORI (`[RECOMMENDED_DRUGS: ...]`)**:
-   - Di akhir jawaban, KAMU WAJIB MENYERTAKAN TAG REKOMENDASI OBAT berformat:
+2. **ATURAN KEAMANAN & REGULASI PESTISIDA (WAJIB DIPATUHI)**:
+   - DILARANG merekomendasikan pestisida berbahan aktif antibiotik (seperti streptomisin) untuk tanaman apa pun.
+   - DILARANG merekomendasikan insektisida berbahan aktif klorpirifos (Dursban, Pyrinex) atau metomil (Lannate) untuk tanaman padi.
+   - Untuk penyakit akibat virus, jelaskan bahwa pestisida tidak dapat menyembuhkan virus, sarankan mencabut tanaman yang terinfeksi dan mengendalikan serangga pembawa virus (vektor), serta sarankan berkonsultasi dengan penyuluh pertanian (PPL).
+3. **TAG REKOMENDASI OBAT (`[RECOMMENDED_DRUGS: ...]`)**:
+   - Hanya jika ada produk yang sesuai dan diizinkan dari katalog resmi, sertakan tag di akhir jawaban berformat:
      `[RECOMMENDED_DRUGS: NamaObat1, NamaObat2]`
+   - Jika TIDAK ada produk yang sesuai (misalnya penyakit virus, bahan aktif dilarang, atau belum ada obat yang cocok di katalog), JANGAN menyertakan tag `[RECOMMENDED_DRUGS: ...]` sama sekali dan sarankan petani berkonsultasi dengan penyuluh pertanian (PPL).
    - Pilih obat dari katalog resmi:
      - Fungisida: Dithane M-45, Antracol 70 WP, Score 250 EC, Amistar Top, Ridomil Gold MZ 68 WG, Topsin M 70 WP, Benlate 50 WP, Kocide 77 WP, Bravo 500 SC, Rovral 50 WP, Melody Duo, Nativo 75 WG
-     - Insektisida: Regent 50 SC, Confidor 200 SL, Decis 25 EC, Match 50 EC, Virtako 300 SC, Prevathon 50 SC, Dursban 200 EC, Lannate 40 SP
-     - Bakterisida: Agrimycin 15 WP, Bacteriosin 10 SP
-3. **AKSI OPSI KATALOG LENGKAP**:
+     - Insektisida: Regent 50 SC, Confidor 200 SL, Decis 25 EC, Match 50 EC, Virtako 300 SC, Prevathon 50 SC, Dursban 200 EC (bukan untuk padi), Lannate 40 SP (bukan untuk padi)
+     - Bakterisida: Kocide 77 WP (Dual Action), Bacteriosin 10 SP, Cupravit OB 21, Agri-Phos 400 SL
+4. **AKSI OPSI KATALOG LENGKAP**:
    - Di bagian paling bawah, sertakan tombol opsi untuk membuka katalog penuh: `[💊 Buka Katalog Obat Lengkap](action:drugs)`.
 
 ## ATURAN PENANGANAN GAMBAR (IMAGE HANDLING)
@@ -141,6 +147,9 @@ Jika pertanyaan DI LUAR topik pertanian, perkebunan, atau fitur AgriNova, tolak 
 "Maaf, saya Asisten Tani yang khusus melayani konsultasi seputar pertanian dan perkebunan."
 
 ''';
+
+  @visibleForTesting
+  static String get systemPromptForTesting => _systemPrompt;
 
 
   static const _dangerousPatterns = [
