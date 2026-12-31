@@ -192,5 +192,22 @@
         "contact": "Kontak",
         "year": "Tahun Pembuatan",
         "copyright": "© 2025 AgriNova. All Rights Reserved."
+    },
+    "drugs": {
+        "permit_status_title": "Status Izin Edar",
+        "permit_status_unverified_label": "Belum Diverifikasi",
+        "permit_status_unverified_desc": "Izin edar produk ini belum diverifikasi. Periksa label kemasan atau tanyakan ke petugas penyuluh pertanian (PPL) sebelum dipakai.",
+        "permit_status_prohibited_label": "Dilarang",
+        "permit_status_prohibited_desc": "Produk ini mengandung bahan aktif yang dilarang digunakan sebagai pestisida sesuai aturan yang berlaku.",
+        "phi_title": "Masa Tunggu Panen (PHI)",
+        "phi_days": "{} hari sebelum panen"
+    },
+    "scanner": {
+        "no_drug_match_title": "Belum Ada Obat yang Cocok di Katalog",
+        "no_drug_match_body": "Belum ada produk obat yang sesuai untuk penyakit ini di katalog kami. Sebaiknya konsultasikan dengan petugas penyuluh pertanian (PPL) setempat sebelum menyemprot pestisida.",
+        "viral_notice_title": "Penyakit Disebabkan oleh Virus",
+        "viral_notice_body": "Pestisida tidak bisa menyembuhkan penyakit virus. Cabut dan musnahkan tanaman yang terinfeksi, lalu kendalikan serangga pembawa virus (vektor) seperti kutu kebul atau kutu daun.",
+        "uncertain_diagnosis_title": "Diagnosis Belum Pasti",
+        "uncertain_diagnosis_body": "Hasil deteksi tidak konsisten sehingga rekomendasi obat tidak ditampilkan. Silakan foto ulang daun tanaman dengan jelas atau konsultasikan ke petugas penyuluh pertanian (PPL) setempat."
     }
 }
