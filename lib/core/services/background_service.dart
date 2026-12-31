@@ -18,11 +18,14 @@ void callbackDispatcher() {
     AppLogger().debug('Agrinova', "🔄 Background Task Started: $task");
 
     if (task == weatherCheckTask) {
+      List<String> openedBoxes = const [];
       try {
         // Secrets sudah di-inject saat compile time via String.fromEnvironment,
         // sehingga tersedia di semua isolate tanpa perlu load file.
 
-        await CacheService.init();
+        openedBoxes = await CacheService.initForBackground(
+          boxNames: CacheService.weatherBackgroundBoxNames,
+        );
         await NotificationService().init();
 
         // Get current position directly
@@ -46,6 +49,8 @@ void callbackDispatcher() {
       } catch (e) {
         AppLogger().debug('Agrinova', "❌ Background Task Failed: $e");
         return Future.value(false);
+      } finally {
+        await CacheService.closeBoxes(openedBoxes);
       }
     }
 

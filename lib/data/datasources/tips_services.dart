@@ -1,13 +1,13 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 class TipsService {
   SupabaseClient get _supabase {
     try {
       return Supabase.instance.client;
     } catch (e) {
-      debugPrint('Supabase not initialized: $e');
+      AppLogger().debug('Agrinova', 'Supabase not initialized: $e');
       throw Exception('Database service unavailable');
     }
   }

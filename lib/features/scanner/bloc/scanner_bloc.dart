@@ -9,6 +9,7 @@ import '../../../data/datasources/local_onnx_service.dart';
 import '../../../data/repositories/drug_repository.dart';
 import 'scanner_event.dart';
 import 'scanner_state.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
   final ImagePicker _picker = ImagePicker();
@@ -90,7 +91,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
           );
         } catch (e) {
           // Offline: detail DB tidak wajib, hasil model tetap ditampilkan.
-          debugPrint('LocalOnnx: fetch disease detail gagal (non-fatal): $e');
+          AppLogger().warning('ScannerBloc', 'LocalOnnx: fetch disease detail gagal (non-fatal)', e);
         }
       }
 
@@ -109,7 +110,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       try {
         cloudImageUrl = await _pestService.uploadImage(imagePath);
       } catch (e) {
-        debugPrint('LocalOnnx: upload untuk histori gagal (non-fatal): $e');
+        AppLogger().warning('ScannerBloc', 'LocalOnnx: upload untuk histori gagal (non-fatal)', e);
       }
 
       final userId = Supabase.instance.client.auth.currentUser?.id;
@@ -125,7 +126,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
             'status': 'Success',
           });
         } catch (e) {
-          debugPrint('LocalOnnx: simpan histori gagal (non-fatal): $e');
+          AppLogger().warning('ScannerBloc', 'LocalOnnx: simpan histori gagal (non-fatal)', e);
         }
       }
 
@@ -194,8 +195,11 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       try {
         cloudImageUrl = await _pestService.uploadImage(imagePath);
       } catch (e) {
-        debugPrint(
-            'PestScanner: Upload image for history failed (non-fatal): $e');
+        AppLogger().warning(
+          'ScannerBloc',
+          'PestScanner: Upload image for history failed (non-fatal)',
+          e,
+        );
       }
 
       // Ambil detail penyakit dari DB jika ada (kecuali sehat atau diagnosis belum pasti)
@@ -252,7 +256,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         diseaseCode: isUncertain ? null : diseaseCode,
       ));
     } catch (e) {
-      debugPrint('ScannerBloc error: $e');
+      AppLogger().warning('ScannerBloc', 'ScannerBloc error', e);
       emit(const ScannerError(
           'Gambar tidak terdeteksi sebagai tanaman. Silakan foto ulang tanaman atau daun dengan jelas.'));
     }
@@ -296,13 +300,16 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
               message: 'Mengunggah gambar untuk analisis...'));
         }
         cloudImageUrl = await _pestService.uploadImage(imagePath);
-        debugPrint('PestScanner: Image uploaded to $cloudImageUrl');
+        AppLogger().debug('ScannerBloc', 'PestScanner: Image uploaded to $cloudImageUrl');
       } catch (e) {
         if (plantType == 'Tomat') {
           throw Exception('Gagal mengunggah gambar ke cloud storage: $e');
         }
-        debugPrint(
-            'PestScanner: Upload gagal (non-fatal untuk $plantType): $e');
+        AppLogger().warning(
+          'ScannerBloc',
+          'PestScanner: Upload gagal (non-fatal untuk $plantType)',
+          e,
+        );
       }
 
       // 2. Jalankan model penyakit sesuai jenis tanaman (HuggingFace)
@@ -438,7 +445,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       );
       return (drugs: drugs, loadFailed: false);
     } catch (e) {
-      debugPrint('Error loading recommended drugs: $e');
+      AppLogger().warning('ScannerBloc', 'Error loading recommended drugs', e);
       return (drugs: const <Map<String, dynamic>>[], loadFailed: true);
     }
   }

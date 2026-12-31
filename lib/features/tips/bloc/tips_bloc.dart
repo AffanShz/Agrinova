@@ -1,8 +1,8 @@
 import 'package:equatable/equatable.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:agrinova/data/repositories/tips_repository.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 part 'tips_event.dart';
 part 'tips_state.dart';
@@ -32,7 +32,7 @@ class TipsBloc extends Bloc<TipsEvent, TipsState> {
       final tips = await _tipsRepository.fetchTips();
       emit(TipsLoaded(tips: tips, filteredTips: tips));
     } catch (e) {
-      debugPrint('TipsBloc Error: $e');
+      AppLogger().debug('Agrinova', 'TipsBloc Error: $e');
       emit(TipsError(message: e.toString()));
     }
   }
@@ -63,7 +63,7 @@ class TipsBloc extends Bloc<TipsEvent, TipsState> {
         searchQuery: query,
       ));
     } catch (e) {
-      debugPrint('TipsBloc Refresh Error: $e');
+      AppLogger().debug('Agrinova', 'TipsBloc Refresh Error: $e');
     }
   }
 

@@ -1,9 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:agrinova/core/constants/env_config.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 import 'package:agrinova/data/repositories/drug_repository.dart';
 
 /// Service yang membungkus seluruh model AI HuggingFace Space:
@@ -41,7 +41,7 @@ class PestScannerService {
   Future<Map<String, dynamic>> predictTomato(String imageUrl) async {
     try {
       final Uri url = Uri.parse('${EnvConfig.modelTomatoUrl}/predict');
-      if (kDebugMode) debugPrint('PestScannerService[MODEL_TOMATO]: POST to $url');
+      AppLogger().debug('PestScannerService', 'MODEL_TOMATO: POST to $url');
 
       final response = await http
           .post(
@@ -54,10 +54,10 @@ class PestScannerService {
           )
           .timeout(_hfTimeout);
 
-      if (kDebugMode) {
-        debugPrint(
-            'PestScannerService[MODEL_TOMATO]: ${response.statusCode} ${response.body}');
-      }
+      AppLogger().debug(
+        'PestScannerService',
+        'MODEL_TOMATO: ${response.statusCode} ${response.body}',
+      );
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -74,7 +74,7 @@ class PestScannerService {
     } on http.ClientException catch (e) {
       throw Exception('Kesalahan pada client HTTP: ${e.message}');
     } catch (e) {
-      if (kDebugMode) debugPrint('PestScannerService[MODEL_TOMATO] Exception: $e');
+      AppLogger().warning('PestScannerService', 'MODEL_TOMATO Exception', e);
       rethrow;
     }
   }
@@ -120,7 +120,7 @@ class PestScannerService {
   }) async {
     try {
       final Uri url = Uri.parse('$baseUrl$path');
-      if (kDebugMode) debugPrint('PestScannerService[$tag]: POST (multipart) to $url');
+      AppLogger().debug('PestScannerService', '$tag: POST (multipart) to $url');
 
       final request = http.MultipartRequest('POST', url)
         ..files.add(await http.MultipartFile.fromPath('file', image.path));
@@ -129,10 +129,10 @@ class PestScannerService {
       final response =
           await http.Response.fromStream(streamed).timeout(const Duration(seconds: 30));
 
-      if (kDebugMode) {
-        debugPrint(
-            'PestScannerService[$tag]: ${response.statusCode} ${response.body}');
-      }
+      AppLogger().debug(
+        'PestScannerService',
+        '$tag: ${response.statusCode} ${response.body}',
+      );
 
       if (response.statusCode == 200) {
         return jsonDecode(response.body) as Map<String, dynamic>;
@@ -145,7 +145,7 @@ class PestScannerService {
     } on http.ClientException catch (e) {
       throw Exception('Kesalahan pada client HTTP: ${e.message}');
     } catch (e) {
-      if (kDebugMode) debugPrint('PestScannerService[$tag] Exception: $e');
+      AppLogger().warning('PestScannerService', '$tag Exception', e);
       rethrow;
     }
   }
@@ -236,7 +236,7 @@ BERIKAN KELUARAN HANYA DALAM FORMAT JSON BERSIH (Strict JSON format tanpa markdo
       );
 
       try {
-        if (kDebugMode) debugPrint('PestScannerService[GeminiVision]: POST to $url');
+        AppLogger().debug('PestScannerService', 'GeminiVision: POST to $url');
 
         final response = await http
             .post(
@@ -272,12 +272,19 @@ BERIKAN KELUARAN HANYA DALAM FORMAT JSON BERSIH (Strict JSON format tanpa markdo
           }
         } else {
           lastError = 'Gemini status ${response.statusCode}: ${response.body}';
-          debugPrint('PestScannerService[GeminiVision]: Model $model status ${response.statusCode}, trying next model...');
+          AppLogger().warning(
+            'PestScannerService',
+            'GeminiVision: Model $model status ${response.statusCode}, trying next model...',
+          );
           await Future.delayed(const Duration(milliseconds: 800));
         }
       } catch (e) {
         lastError = e;
-        debugPrint('PestScannerService[GeminiVision]: Exception on model $model: $e');
+        AppLogger().warning(
+          'PestScannerService',
+          'GeminiVision: Exception on model $model',
+          e,
+        );
         await Future.delayed(const Duration(milliseconds: 800));
       }
     }

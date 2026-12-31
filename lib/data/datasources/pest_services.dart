@@ -1,14 +1,14 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 class PestService {
   SupabaseClient get _supabase {
     try {
       return Supabase.instance.client;
     } catch (e) {
-      debugPrint('Supabase not initialized: $e');
+      AppLogger().debug('Agrinova', 'Supabase not initialized: $e');
       throw Exception('Database service unavailable');
     }
   }
@@ -18,7 +18,7 @@ class PestService {
 
   Future<List<Map<String, dynamic>>> fetchPests({String? query}) async {
     try {
-      if (kDebugMode) debugPrint('PestService: Fetching pests from Supabase...');
+      AppLogger().debug('Agrinova', 'PestService: Fetching pests from Supabase...');
 
       var dbQuery = _supabase.from('hama').select();
 
@@ -29,10 +29,10 @@ class PestService {
       final response =
           await dbQuery.order('nama', ascending: true).timeout(_timeout);
 
-      if (kDebugMode) debugPrint('PestService: Successfully fetched ${response.length} pests');
+      AppLogger().debug('Agrinova', 'PestService: Successfully fetched ${response.length} pests');
       return List<Map<String, dynamic>>.from(response);
     } catch (e) {
-      if (kDebugMode) debugPrint('PestService Error: $e');
+      AppLogger().debug('Agrinova', 'PestService Error: $e');
       rethrow;
     }
   }
@@ -49,7 +49,7 @@ class PestService {
 
       return response;
     } catch (e) {
-      if (kDebugMode) debugPrint('PestService Error fetching pest by ID: $e');
+      AppLogger().debug('Agrinova', 'PestService Error fetching pest by ID: $e');
       rethrow;
     }
   }
@@ -66,7 +66,7 @@ class PestService {
 
       return response;
     } catch (e) {
-      if (kDebugMode) debugPrint('PestService Error fetching pest by name: $e');
+      AppLogger().debug('Agrinova', 'PestService Error fetching pest by name: $e');
       return null;
     }
   }
@@ -86,7 +86,7 @@ class PestService {
   }) async {
     final table = _diseaseTableByPlant[plantType];
     if (table == null) {
-      if (kDebugMode) debugPrint('PestService: No disease table for plant "$plantType"');
+      AppLogger().debug('Agrinova', 'PestService: No disease table for plant "$plantType"');
       return null;
     }
 
@@ -100,7 +100,7 @@ class PestService {
 
       return response;
     } catch (e) {
-      if (kDebugMode) debugPrint('PestService Error fetching disease from $table: $e');
+      AppLogger().debug('Agrinova', 'PestService Error fetching disease from $table: $e');
       return null;
     }
   }
@@ -153,7 +153,7 @@ class PestService {
           _supabase.storage.from('images').getPublicUrl(path);
       return publicUrl;
     } catch (e) {
-      if (kDebugMode) debugPrint('PestService Error uploading image: $e');
+      AppLogger().debug('Agrinova', 'PestService Error uploading image: $e');
       rethrow;
     }
   }
@@ -161,12 +161,12 @@ class PestService {
   /// Save prediction result to history
   Future<void> savePredictionHistory(Map<String, dynamic> data) async {
     try {
-      if (kDebugMode) debugPrint('PestService: Saving prediction history to Supabase...');
+      AppLogger().debug('Agrinova', 'PestService: Saving prediction history to Supabase...');
       // Ensure column names match schema: created_at is handled by DB default or passed here
       await _supabase.from('prediction_history').insert(data).timeout(_timeout);
-      if (kDebugMode) debugPrint('PestService: Successfully saved prediction history');
+      AppLogger().debug('Agrinova', 'PestService: Successfully saved prediction history');
     } catch (e) {
-      if (kDebugMode) debugPrint('PestService Error saving history: $e');
+      AppLogger().debug('Agrinova', 'PestService Error saving history: $e');
       rethrow;
     }
   }
@@ -174,7 +174,7 @@ class PestService {
   /// Fetch all prediction history ordered by newest first
   Future<List<Map<String, dynamic>>> fetchPredictionHistory() async {
     try {
-      if (kDebugMode) debugPrint('PestService: Fetching prediction history from Supabase...');
+      AppLogger().debug('Agrinova', 'PestService: Fetching prediction history from Supabase...');
       final userId = _supabase.auth.currentUser?.id;
       if (userId == null) throw Exception('Sesi tidak ditemukan. Silakan masuk kembali.');
       final response = await _supabase
@@ -183,10 +183,10 @@ class PestService {
           .eq('user_id', userId)
           .order('created_at', ascending: false)
           .timeout(_timeout);
-      if (kDebugMode) debugPrint('PestService: Fetched ${response.length} history items');
+      AppLogger().debug('Agrinova', 'PestService: Fetched ${response.length} history items');
       return List<Map<String, dynamic>>.from(response);
     } catch (e) {
-      if (kDebugMode) debugPrint('PestService Error fetching history: $e');
+      AppLogger().debug('Agrinova', 'PestService Error fetching history: $e');
       rethrow;
     }
   }
@@ -196,16 +196,16 @@ class PestService {
     try {
       final userId = _supabase.auth.currentUser?.id;
       if (userId == null) throw Exception('Sesi tidak ditemukan. Silakan masuk kembali.');
-      if (kDebugMode) debugPrint('PestService: Deleting history item $id...');
+      AppLogger().debug('Agrinova', 'PestService: Deleting history item $id...');
       await _supabase
           .from('prediction_history')
           .delete()
           .eq('id', id)
           .eq('user_id', userId)
           .timeout(_timeout);
-      if (kDebugMode) debugPrint('PestService: Successfully deleted history item $id');
+      AppLogger().debug('Agrinova', 'PestService: Successfully deleted history item $id');
     } catch (e) {
-      if (kDebugMode) debugPrint('PestService Error deleting history: $e');
+      AppLogger().debug('Agrinova', 'PestService Error deleting history: $e');
       rethrow;
     }
   }
@@ -213,7 +213,7 @@ class PestService {
   /// Delete all prediction history records
   Future<void> deleteAllPredictionHistory() async {
     try {
-      if (kDebugMode) debugPrint('PestService: Deleting all history...');
+      AppLogger().debug('Agrinova', 'PestService: Deleting all history...');
       final userId = _supabase.auth.currentUser?.id;
       if (userId == null) throw Exception('Sesi tidak ditemukan. Silakan masuk kembali.');
       await _supabase
@@ -221,9 +221,9 @@ class PestService {
           .delete()
           .eq('user_id', userId)
           .timeout(_timeout);
-      if (kDebugMode) debugPrint('PestService: Successfully deleted all history');
+      AppLogger().debug('Agrinova', 'PestService: Successfully deleted all history');
     } catch (e) {
-      if (kDebugMode) debugPrint('PestService Error deleting all history: $e');
+      AppLogger().debug('Agrinova', 'PestService Error deleting all history: $e');
       rethrow;
     }
   }

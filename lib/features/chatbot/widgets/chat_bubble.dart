@@ -13,6 +13,7 @@ import 'package:agrinova/data/repositories/drug_repository.dart';
 import 'package:agrinova/features/calendar/bloc/calendar_bloc.dart';
 import 'package:agrinova/features/calendar/screens/calendar_screen.dart';
 import 'package:agrinova/features/chatbot/bloc/chatbot_bloc.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 import 'package:agrinova/features/drugs/screens/drug_screen.dart';
 import 'package:agrinova/features/scanner/screens/scanner_screen.dart';
 import 'package:agrinova/features/weather/screens/weather_detail_screen.dart';
@@ -39,7 +40,7 @@ class DrugCatalogLoader {
       }
       return drugs;
     } catch (e) {
-      debugPrint('ChatBubble: Failed to load drug catalog: $e');
+      AppLogger().warning('ChatBubble', 'Failed to load drug catalog', e);
       return [];
     }
   }
@@ -760,7 +761,7 @@ class ChatBubble extends StatelessWidget {
       try {
         context.read<ChatbotBloc>().add(SendMessage(text: promptText));
       } catch (e) {
-        debugPrint('ChatBubble: Failed to dispatch prompt: $e');
+        AppLogger().warning('ChatBubble', 'Failed to dispatch prompt', e);
       }
       return;
     }
@@ -857,7 +858,7 @@ class ChatBubble extends StatelessWidget {
         try {
           return jsonDecode(jsonStr) as Map<String, dynamic>;
         } catch (e) {
-          debugPrint('Error parsing propose action json: $e');
+          AppLogger().warning('ChatBubble', 'Error parsing propose action json', e);
         }
       }
     }
@@ -873,7 +874,7 @@ class ChatBubble extends StatelessWidget {
         try {
           return jsonDecode(jsonStr) as Map<String, dynamic>;
         } catch (e) {
-          debugPrint('Error parsing raw propose action json: $e');
+          AppLogger().warning('ChatBubble', 'Error parsing raw propose action json', e);
         }
       }
     }
@@ -892,7 +893,7 @@ class ChatBubble extends StatelessWidget {
         try {
           return jsonDecode(jsonStr) as Map<String, dynamic>;
         } catch (e) {
-          debugPrint('Error parsing weather recommendation json: $e');
+          AppLogger().warning('ChatBubble', 'Error parsing weather recommendation json', e);
         }
       }
     }
@@ -908,7 +909,7 @@ class ChatBubble extends StatelessWidget {
         try {
           return jsonDecode(jsonStr) as Map<String, dynamic>;
         } catch (e) {
-          debugPrint('Error parsing raw weather recommendation json: $e');
+          AppLogger().warning('ChatBubble', 'Error parsing raw weather recommendation json', e);
         }
       }
     }
@@ -948,7 +949,7 @@ class ChatBubble extends StatelessWidget {
                   try {
                     context.read<ChatbotBloc>().add(SendMessage(text: text));
                   } catch (e) {
-                    debugPrint('ChatBubble option click error: $e');
+                    AppLogger().warning('ChatBubble', 'Option click error', e);
                   }
                 },
                 borderRadius: BorderRadius.vertical(

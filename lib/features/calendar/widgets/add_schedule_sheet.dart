@@ -6,6 +6,7 @@ import 'package:agrinova/widgets/scale_on_press.dart';
 import 'package:agrinova/widgets/app_toast.dart';
 import 'package:agrinova/core/services/notification_service.dart';
 import 'package:agrinova/core/services/notification_scheduler.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 /// Bottom Sheet modern dan ergonomis untuk Menambah atau Mengubah Jadwal Tanam
 /// Mengikuti prinsip antislop: tipografi terstruktur, target sentuh optimal,
@@ -372,7 +373,7 @@ class _AddScheduleSheetState extends State<AddScheduleSheet> {
         );
       }
     } catch (e) {
-      debugPrint('AddScheduleSheet: Notification scheduling error: $e');
+      AppLogger().warning('AddScheduleSheet', 'Notification scheduling error', e);
     }
   }
 
