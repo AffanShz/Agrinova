@@ -6,6 +6,10 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 /// Uses `resetOnError: false` to avoid wiping encryption keys or user sessions
 /// on transient Android Keystore failures, and `migrateOnAlgorithmChange: true`
 /// so existing keys remain readable across cipher upgrades.
+///
+/// iOS options intentionally remain at default [IOSOptions] to match `develop`
+/// and preserve readability of existing Keychain items (iOS migration will be
+/// handled separately).
 FlutterSecureStorage createHardenedSecureStorage() {
   return const FlutterSecureStorage(
     aOptions: AndroidOptions(
@@ -14,10 +18,6 @@ FlutterSecureStorage createHardenedSecureStorage() {
       keyCipherAlgorithm:
           KeyCipherAlgorithm.RSA_ECB_OAEPwithSHA_256andMGF1Padding,
       storageCipherAlgorithm: StorageCipherAlgorithm.AES_GCM_NoPadding,
-    ),
-    iOptions: IOSOptions(
-      accessibility: KeychainAccessibility.first_unlock_this_device,
-      synchronizable: false,
     ),
   );
 }

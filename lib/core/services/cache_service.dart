@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -10,6 +11,29 @@ import 'package:agrinova/data/models/notification_settings.dart';
 import 'package:agrinova/data/models/chat_session.dart';
 import 'package:agrinova/core/services/app_logger.dart';
 import 'package:agrinova/core/services/secure_storage_config.dart';
+
+/// Thrown when Hive box files already exist on disk, but the Hive encryption
+/// key is missing (or unreadable/malformed) in secure storage after retries.
+///
+/// Local data and secure storage are NOT modified automatically; the UI must
+/// ask the user whether to retry or explicitly reset local data.
+class CacheEncryptionKeyMissingException implements Exception {
+  const CacheEncryptionKeyMissingException([
+    this.message =
+        'Kunci enkripsi penyimpanan lokal tidak ditemukan meskipun data lokal masih ada di perangkat.',
+  ]);
+
+  final String message;
+
+  @override
+  String toString() => 'CacheEncryptionKeyMissingException: $message';
+}
+
+/// Callback signature used to open a Hive box (injectable for testing).
+typedef HiveBoxOpener = Future<Box<dynamic>> Function(
+  String name, {
+  required HiveCipher encryptionCipher,
+});
 
 /// Service for caching API data locally using Hive
 /// Supports offline-first approach: load cache first, then fetch API
@@ -33,6 +57,9 @@ class CacheService {
   Stream<Map<String, dynamic>> get subscriptionUpdateStream =>
       _subscriptionUpdateController.stream;
 
+  // Encryption key name in FlutterSecureStorage
+  static const String _encryptionKeyName = 'hive_encryption_key';
+
   // Box names
   static const String _weatherBoxName = 'weatherCache';
   static const String _tipsBoxName = 'tipsCache';
@@ -55,8 +82,57 @@ class CacheService {
     _chatSessionsBoxName,
   ];
 
+  /// Boxes required by the periodic background weather check task.
+  /// Intentionally excludes unrelated user boxes such as plantingSchedule
+  /// and chatSessionsCache.
+  static const List<String> weatherBackgroundBoxNames = [
+    _weatherBoxName,
+    _settingsBoxName,
+    _notificationHistoryBoxName,
+  ];
+
   /// TTL cache lokasi GPS (24 jam) untuk minimasi privasi (MASVS-PRIVACY-1 / MASWE-0112).
   static const Duration locationCacheTtl = Duration(hours: 24);
+
+  static Future<Box<dynamic>> _defaultOpenBox(
+    String name, {
+    required HiveCipher encryptionCipher,
+  }) {
+    return Hive.openBox(name, encryptionCipher: encryptionCipher);
+  }
+
+  static Future<Box<dynamic>> _defaultBackgroundOpenBox(
+    String name, {
+    required HiveCipher encryptionCipher,
+  }) {
+    final completer = Completer<Box<dynamic>>();
+    runZonedGuarded(
+      () async {
+        try {
+          final box = await Hive.openBox(
+            name,
+            encryptionCipher: encryptionCipher,
+            crashRecovery: false,
+          );
+          if (!completer.isCompleted) {
+            completer.complete(box);
+          }
+        } catch (e, st) {
+          if (!completer.isCompleted) {
+            completer.completeError(e, st);
+          }
+        }
+      },
+      (error, stack) {
+        // Hive 2.2.3 leaks an unawaited internal completer.completeError and
+        // unawaited newBox?.close() when openBox fails with crashRecovery: false.
+        if (!completer.isCompleted) {
+          completer.completeError(error, stack);
+        }
+      },
+    );
+    return completer.future;
+  }
 
   /// Initialize Hive and open all boxes with encryption
   /// Call this in main() before runApp()
@@ -64,22 +140,77 @@ class CacheService {
     return _initInternal(path: path);
   }
 
-  @visibleForTesting
-  static Future<void> initForTesting({
+  /// Initializes Hive for a background isolate, opening ONLY [boxNames]
+  /// with NO destructive box recovery and NO encryption key generation.
+  ///
+  /// If the encryption key cannot be read or is missing, or if any requested
+  /// box fails to open (e.g. locked or corrupted), any boxes already opened
+  /// by this call are closed and the error is rethrown without deleting any
+  /// files or modifying secure storage.
+  ///
+  /// Returns the list of box names opened by this call so the caller can close
+  /// them in a `finally` block via [closeBoxes].
+  static Future<List<String>> initForBackground({
+    required List<String> boxNames,
     String? path,
-    required FlutterSecureStorage secureStorage,
+    FlutterSecureStorage? secureStorage,
     int maxKeyReadAttempts = 3,
-    Duration retryDelay = Duration.zero,
-  }) {
-    return _initInternal(
-      path: path,
-      secureStorage: secureStorage,
-      maxKeyReadAttempts: maxKeyReadAttempts,
+    Duration retryDelay = const Duration(milliseconds: 150),
+    @visibleForTesting HiveBoxOpener? openBox,
+  }) async {
+    if (path != null) {
+      Hive.init(path);
+    } else {
+      await Hive.initFlutter();
+    }
+
+    final storage = secureStorage ?? createHardenedSecureStorage();
+    final encryptionKey = await _readExistingEncryptionKey(
+      storage,
+      maxReadAttempts: maxKeyReadAttempts,
       retryDelay: retryDelay,
     );
+
+    final opener = openBox ?? _defaultBackgroundOpenBox;
+    final opened = <String>[];
+    try {
+      for (final name in boxNames) {
+        await opener(
+          name,
+          encryptionCipher: HiveAesCipher(encryptionKey),
+        );
+        opened.add(name);
+      }
+      return opened;
+    } catch (_) {
+      await closeBoxes(opened);
+      rethrow;
+    }
   }
 
-  static Future<void> _initInternal({
+  /// Closes each open box in [boxNames] safely.
+  static Future<void> closeBoxes(Iterable<String> boxNames) async {
+    for (final name in boxNames) {
+      try {
+        if (Hive.isBoxOpen(name)) {
+          await Hive.box(name).close();
+        }
+      } catch (e) {
+        AppLogger().warning(
+          'CacheService',
+          'Failed closing Hive box "$name"',
+          e,
+        );
+      }
+    }
+  }
+
+  /// Explicitly deletes all local Hive boxes and the stored encryption key,
+  /// then re-initializes storage with a brand-new encryption key.
+  ///
+  /// MUST ONLY be called after explicit user confirmation on the storage
+  /// recovery screen.
+  static Future<void> resetLocalDataAndReinit({
     String? path,
     FlutterSecureStorage? secureStorage,
     int maxKeyReadAttempts = 3,
@@ -91,38 +222,155 @@ class CacheService {
       await Hive.initFlutter();
     }
 
+    for (final name in _allBoxNames) {
+      try {
+        if (Hive.isBoxOpen(name)) {
+          await Hive.box(name).close();
+        }
+        await Hive.deleteBoxFromDisk(name, path: path);
+      } catch (e) {
+        AppLogger().warning(
+          'CacheService',
+          'Failed deleting box "$name" during explicit local reset',
+          e,
+        );
+      }
+    }
+
+    if (path != null && !kIsWeb) {
+      final dir = Directory(path);
+      if (dir.existsSync()) {
+        for (final entity in dir.listSync()) {
+          if (entity is File) {
+            final lower = entity.path.toLowerCase();
+            if (lower.endsWith('.hive') ||
+                lower.endsWith('.hivec') ||
+                lower.endsWith('.lock')) {
+              try {
+                entity.deleteSync();
+              } catch (_) {}
+            }
+          }
+        }
+      }
+    }
+
+    final storage = secureStorage ?? createHardenedSecureStorage();
+    try {
+      await storage.delete(key: _encryptionKeyName);
+    } catch (e) {
+      AppLogger().warning(
+        'CacheService',
+        'Failed deleting encryption key during explicit local reset',
+        e,
+      );
+    }
+
+    await _initInternal(
+      path: path,
+      secureStorage: storage,
+      maxKeyReadAttempts: maxKeyReadAttempts,
+      retryDelay: retryDelay,
+    );
+  }
+
+  @visibleForTesting
+  static Future<void> initForTesting({
+    String? path,
+    required FlutterSecureStorage secureStorage,
+    int maxKeyReadAttempts = 3,
+    Duration retryDelay = Duration.zero,
+    HiveBoxOpener? openBox,
+  }) {
+    return _initInternal(
+      path: path,
+      secureStorage: secureStorage,
+      maxKeyReadAttempts: maxKeyReadAttempts,
+      retryDelay: retryDelay,
+      openBox: openBox,
+    );
+  }
+
+  static Future<void> _initInternal({
+    String? path,
+    FlutterSecureStorage? secureStorage,
+    int maxKeyReadAttempts = 3,
+    Duration retryDelay = const Duration(milliseconds: 150),
+    HiveBoxOpener? openBox,
+  }) async {
+    if (path != null) {
+      Hive.init(path);
+    } else {
+      await Hive.initFlutter();
+    }
+
     final storage = secureStorage ?? createHardenedSecureStorage();
     final encryptionKey = await resolveOrRecoverEncryptionKey(
       storage,
+      path: path,
       maxReadAttempts: maxKeyReadAttempts,
       retryDelay: retryDelay,
     );
 
-    await _openAllBoxes(encryptionKey);
+    await _openAllBoxes(encryptionKey, openBox: openBox);
   }
 
-  static Future<void> _openAllBoxes(List<int> encryptionKey) async {
+  static Future<void> _openAllBoxes(
+    List<int> encryptionKey, {
+    HiveBoxOpener? openBox,
+  }) async {
     for (final name in _allBoxNames) {
-      await _openBoxSafely(name, encryptionKey);
+      await _openBoxSafely(name, encryptionKey, openBox: openBox);
     }
   }
 
-  /// Opens a single encrypted Hive box.
+  /// Returns `true` ONLY when [error] clearly indicates decryption failure or
+  /// corrupted Hive box data — never for file locks, [FileSystemException],
+  /// [PathAccessException], [OSError], or Hive lifecycle/init errors.
+  @visibleForTesting
+  static bool isBoxCorruptionOrDecryptionError(Object error) {
+    if (error is FileSystemException || error is OSError) {
+      return false;
+    }
+    if (error is RangeError || error is FormatException) {
+      return true;
+    }
+    if (error is HiveError) {
+      final msg = error.message.toLowerCase();
+      if (msg.contains('already open') ||
+          msg.contains('lock') ||
+          msg.contains('initialize hive') ||
+          msg.contains('already been closed')) {
+        return false;
+      }
+      return msg.contains('corrupt') ||
+          msg.contains('checksum') ||
+          msg.contains('unexpected eof') ||
+          msg.contains('decrypt') ||
+          msg.contains('cipher') ||
+          msg.contains('frame') ||
+          msg.contains('padding');
+    }
+    return false;
+  }
+
+  /// Opens a single encrypted Hive box in the main isolate.
   /// If and only if THIS specific box is proven undecryptable or corrupted,
-  /// deletes ONLY this box from disk and recreates it—never deleting other boxes.
+  /// deletes ONLY this box from disk and recreates it—never deleting other
+  /// boxes and never deleting on I/O, lock, or OS errors.
   static Future<void> _openBoxSafely(
     String name,
-    List<int> encryptionKey,
-  ) async {
+    List<int> encryptionKey, {
+    HiveBoxOpener? openBox,
+  }) async {
+    final opener = openBox ?? _defaultOpenBox;
     try {
-      await Hive.openBox(
+      await opener(
         name,
         encryptionCipher: HiveAesCipher(encryptionKey),
       );
     } catch (e) {
-      final isCorruptedOrUndecryptable =
-          e is HiveError || e is RangeError || e is FormatException;
-      if (!isCorruptedOrUndecryptable) {
+      if (!isBoxCorruptionOrDecryptionError(e)) {
         rethrow;
       }
 
@@ -135,31 +383,120 @@ class CacheService {
         await Hive.box(name).close();
       }
       await Hive.deleteBoxFromDisk(name);
-      await Hive.openBox(
+      await opener(
         name,
         encryptionCipher: HiveAesCipher(encryptionKey),
       );
     }
   }
 
-  /// Reads the existing Hive encryption key from [secureStorage], retrying on
-  /// transient [PlatformException] failures without ever deleting stored keys
-  /// or local Hive data.
+  /// Checks whether any Hive box files already exist on disk.
   @visibleForTesting
-  static Future<List<int>> resolveOrRecoverEncryptionKey(
+  static Future<bool> hasExistingHiveBoxFiles({String? path}) async {
+    if (kIsWeb) return false;
+
+    for (final name in _allBoxNames) {
+      try {
+        if (await Hive.boxExists(name, path: path)) {
+          return true;
+        }
+      } catch (_) {}
+    }
+
+    if (path != null) {
+      try {
+        final dir = Directory(path);
+        if (dir.existsSync()) {
+          for (final entity in dir.listSync()) {
+            if (entity is File) {
+              final lower = entity.path.toLowerCase();
+              if (lower.endsWith('.hive') || lower.endsWith('.hivec')) {
+                return true;
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    return false;
+  }
+
+  /// Reads an existing valid 32-byte encryption key from [secureStorage]
+  /// without ever generating a new key or mutating secure storage.
+  /// Used by background isolates.
+  static Future<List<int>> _readExistingEncryptionKey(
     FlutterSecureStorage secureStorage, {
     int maxReadAttempts = 3,
     Duration retryDelay = const Duration(milliseconds: 150),
   }) async {
-    const keyName = 'hive_encryption_key';
-    String? keyString;
     PlatformException? lastReadError;
 
     for (var attempt = 1; attempt <= maxReadAttempts; attempt++) {
       try {
-        keyString = await secureStorage.read(key: keyName);
+        final keyString = await secureStorage.read(key: _encryptionKeyName);
         lastReadError = null;
-        break;
+        if (keyString != null && keyString.isNotEmpty) {
+          try {
+            final decoded = base64Url.decode(keyString);
+            if (decoded.length == 32) {
+              return decoded;
+            }
+          } on FormatException {
+            // Fall through to retry / throw without deleting or regenerating.
+          }
+        }
+        if (attempt < maxReadAttempts && retryDelay > Duration.zero) {
+          await Future<void>.delayed(retryDelay * attempt);
+        }
+      } on PlatformException catch (e) {
+        lastReadError = e;
+        AppLogger().warning(
+          'CacheService',
+          'Background SecureStorage read failed (attempt $attempt/$maxReadAttempts)',
+          e,
+        );
+        if (attempt < maxReadAttempts && retryDelay > Duration.zero) {
+          await Future<void>.delayed(retryDelay * attempt);
+        }
+      }
+    }
+
+    if (lastReadError != null) {
+      throw lastReadError;
+    }
+
+    throw const CacheEncryptionKeyMissingException(
+      'Kunci enkripsi tidak tersedia untuk background task.',
+    );
+  }
+
+  /// Reads the existing Hive encryption key from [secureStorage], retrying on
+  /// transient [PlatformException] failures without ever deleting stored keys
+  /// or local Hive data.
+  ///
+  /// A new encryption key is generated ONLY when the key does not exist in
+  /// secure storage AND no Hive box files exist on disk yet. If Hive box files
+  /// already exist on disk while the key is missing, retries up to
+  /// [maxReadAttempts] and then throws [CacheEncryptionKeyMissingException]
+  /// without modifying secure storage or deleting local data.
+  @visibleForTesting
+  static Future<List<int>> resolveOrRecoverEncryptionKey(
+    FlutterSecureStorage secureStorage, {
+    String? path,
+    bool? hasExistingHiveFiles,
+    int maxReadAttempts = 3,
+    Duration retryDelay = const Duration(milliseconds: 150),
+  }) async {
+    String? keyString;
+    PlatformException? lastReadError;
+    bool? existingBoxes = hasExistingHiveFiles;
+    var hasInvalidKeyFormat = false;
+
+    for (var attempt = 1; attempt <= maxReadAttempts; attempt++) {
+      try {
+        keyString = await secureStorage.read(key: _encryptionKeyName);
+        lastReadError = null;
       } on PlatformException catch (e) {
         lastReadError = e;
         AppLogger().warning(
@@ -170,6 +507,45 @@ class CacheService {
         if (attempt < maxReadAttempts && retryDelay > Duration.zero) {
           await Future<void>.delayed(retryDelay * attempt);
         }
+        continue;
+      }
+
+      if (keyString != null && keyString.isNotEmpty) {
+        try {
+          final decoded = base64Url.decode(keyString);
+          if (decoded.length == 32) {
+            return decoded;
+          }
+          hasInvalidKeyFormat = true;
+          AppLogger().warning(
+            'CacheService',
+            'Invalid Hive key length (${decoded.length})',
+          );
+        } on FormatException catch (e) {
+          hasInvalidKeyFormat = true;
+          AppLogger().warning(
+            'CacheService',
+            'Invalid Hive key format',
+            e,
+          );
+        }
+      }
+
+      existingBoxes ??= await hasExistingHiveBoxFiles(path: path);
+      if (!existingBoxes) {
+        // Fresh install (no Hive files on disk yet): safe to create a new key.
+        break;
+      }
+
+      // Hive box files already exist on disk while the key is missing/invalid:
+      // retry reading before surfacing CacheEncryptionKeyMissingException.
+      AppLogger().warning(
+        'CacheService',
+        'Hive box files exist on disk but encryption key is missing/invalid '
+            '(attempt $attempt/$maxReadAttempts)',
+      );
+      if (attempt < maxReadAttempts && retryDelay > Duration.zero) {
+        await Future<void>.delayed(retryDelay * attempt);
       }
     }
 
@@ -178,31 +554,22 @@ class CacheService {
       throw lastReadError;
     }
 
-    if (keyString != null && keyString.isNotEmpty) {
+    existingBoxes ??= await hasExistingHiveBoxFiles(path: path);
+    if (existingBoxes) {
+      // Existing Hive files on disk without a valid key: never silently
+      // generate a new key or delete user data without explicit consent.
+      throw const CacheEncryptionKeyMissingException();
+    }
+
+    if (hasInvalidKeyFormat) {
       try {
-        final decoded = base64Url.decode(keyString);
-        if (decoded.length == 32) {
-          return decoded;
-        }
-        AppLogger().warning(
-          'CacheService',
-          'Invalid Hive key length (${decoded.length}), regenerating key',
-        );
-      } on FormatException catch (e) {
-        AppLogger().warning(
-          'CacheService',
-          'Invalid Hive key format, regenerating key',
-          e,
-        );
-      }
-      try {
-        await secureStorage.delete(key: keyName);
+        await secureStorage.delete(key: _encryptionKeyName);
       } catch (_) {}
     }
 
     final key = Hive.generateSecureKey();
     await secureStorage.write(
-      key: keyName,
+      key: _encryptionKeyName,
       value: base64UrlEncode(key),
     );
     return key;
