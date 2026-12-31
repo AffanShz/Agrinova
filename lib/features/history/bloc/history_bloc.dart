@@ -1,8 +1,8 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../data/repositories/history_repository.dart';
 import 'history_event.dart';
 import 'history_state.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 class HistoryBloc extends Bloc<HistoryEvent, HistoryState> {
   final HistoryRepository _historyRepository;
@@ -22,7 +22,7 @@ class HistoryBloc extends Bloc<HistoryEvent, HistoryState> {
       final items = await _historyRepository.getHistory();
       emit(HistoryLoaded(items));
     } catch (e) {
-      debugPrint('HistoryBloc Error: $e');
+      AppLogger().debug('Agrinova', 'HistoryBloc Error: $e');
       emit(const HistoryError('Gagal memuat riwayat. Periksa koneksi internet.'));
     }
   }
@@ -40,7 +40,7 @@ class HistoryBloc extends Bloc<HistoryEvent, HistoryState> {
         emit(HistoryLoaded(updated));
       }
     } catch (e) {
-      debugPrint('HistoryBloc Delete Error: $e');
+      AppLogger().debug('Agrinova', 'HistoryBloc Delete Error: $e');
       emit(const HistoryError('Gagal menghapus riwayat.'));
     }
   }
@@ -51,7 +51,7 @@ class HistoryBloc extends Bloc<HistoryEvent, HistoryState> {
       await _historyRepository.deleteAllHistory();
       emit(const HistoryLoaded([]));
     } catch (e) {
-      debugPrint('HistoryBloc DeleteAll Error: $e');
+      AppLogger().debug('Agrinova', 'HistoryBloc DeleteAll Error: $e');
       emit(const HistoryError('Gagal menghapus semua riwayat.'));
     }
   }
