@@ -1167,5 +1167,206 @@ void main() {
         );
       }
     });
+
+    test('conflicting disease_name and disease_code resolve to Diagnosis Belum Pasti with scan/history parity (cases 1-3)',
+        () async {
+      final repo = DrugRepository(cacheService: cacheService);
+      final scannerBloc = ScannerBloc(drugRepository: repo);
+      addTearDown(scannerBloc.close);
+
+      final conflictCases = [
+        (
+          plantType: 'Tomat',
+          diseaseName: 'Busuk Daun',
+          diseaseCode: 'tomato_bacterial_spot',
+        ),
+        (
+          plantType: 'Tomat',
+          diseaseName: 'Bercak Bakteri',
+          diseaseCode: 'tomato_late_blight',
+        ),
+        (
+          plantType: 'Tomat',
+          diseaseName: 'Tomato Yellow Leaf Curl Virus',
+          diseaseCode: 'tomato_late_blight',
+        ),
+        (
+          plantType: 'Tomat',
+          diseaseName: 'Penyakit Virus Daun Tidak Dikenal',
+          diseaseCode: 'tomato_late_blight',
+        ),
+      ];
+
+      for (final tc in conflictCases) {
+        final resolvedName = DrugRepository.resolveDisplayDiseaseName(
+          plantType: tc.plantType,
+          diseaseName: tc.diseaseName,
+          diseaseCode: tc.diseaseCode,
+        );
+        expect(
+          resolvedName,
+          equals(DrugRepository.uncertainDiagnosisLabel),
+          reason:
+              'Expected Diagnosis Belum Pasti for ${tc.plantType} | ${tc.diseaseName} | ${tc.diseaseCode}',
+        );
+
+        // classifyDisease for Diagnosis Belum Pasti must ALWAYS return null even if disease_code is provided
+        expect(
+          DrugRepository.classifyDisease(
+            plantType: tc.plantType,
+            diseaseLabels: [resolvedName],
+            diseaseCode: tc.diseaseCode,
+          ),
+          isNull,
+        );
+        expect(
+          DrugRepository.classifyDisease(
+            plantType: tc.plantType,
+            diseaseLabels: [resolvedName],
+          ),
+          isNull,
+        );
+        expect(
+          DrugRepository.isViralDisease(
+            plantType: tc.plantType,
+            diseaseLabels: [resolvedName],
+            diseaseCode: tc.diseaseCode,
+          ),
+          isFalse,
+        );
+
+        final scannerDrugs = await scannerBloc.getRecommendedDrugsForTesting(
+          plantType: tc.plantType,
+          finalLabel: resolvedName,
+          searchName: resolvedName,
+          rawLabel: tc.diseaseName,
+          diseaseCode: tc.diseaseCode,
+        );
+        final historyDrugs = await repo.recommendDrugs(
+          plantType: tc.plantType,
+          diseaseLabels: [resolvedName],
+        );
+
+        expect(scannerDrugs, isEmpty);
+        expect(historyDrugs, isEmpty);
+      }
+    });
+
+    test('non-conflicting, null-code, and cross-crop code cases remain unchanged with scan/history parity (cases 4-6)',
+        () async {
+      final repo = DrugRepository(cacheService: cacheService);
+      final scannerBloc = ScannerBloc(drugRepository: repo);
+      addTearDown(scannerBloc.close);
+
+      final expectedIds = {
+        'FNG-001',
+        'FNG-002',
+        'FNG-005',
+        'FNG-008',
+        'FNG-011',
+        'FNG-015',
+        'ORG-002',
+      };
+
+      // Case 4: Tomat | Busuk Daun | tomato_late_blight
+      // Case 5: Tomat | Busuk Daun | null
+      // Case 6: Tomat | Busuk Daun | rice_leaf_blast (other crop code ignored)
+      for (final code in <String?>[
+        'tomato_late_blight',
+        null,
+        'rice_leaf_blast',
+      ]) {
+        final resolvedName = DrugRepository.resolveDisplayDiseaseName(
+          plantType: 'Tomat',
+          diseaseName: 'Busuk Daun',
+          diseaseCode: code,
+        );
+        expect(resolvedName, equals('Busuk Daun'));
+
+        final scannerDrugs = await scannerBloc.getRecommendedDrugsForTesting(
+          plantType: 'Tomat',
+          finalLabel: resolvedName,
+          searchName: resolvedName,
+          rawLabel: 'Busuk Daun',
+          diseaseCode: code,
+        );
+        final historyDrugs = await repo.recommendDrugs(
+          plantType: 'Tomat',
+          diseaseLabels: [resolvedName],
+        );
+
+        expect(scannerDrugs.map((d) => d['id']).toSet(), equals(expectedIds));
+        expect(
+          historyDrugs.map((d) => d['id']).toList(),
+          equals(scannerDrugs.map((d) => d['id']).toList()),
+        );
+      }
+    });
+
+    test('negative healthy forms are NOT healthy while Tanaman Sehat stays healthy (cases 7-8)',
+        () {
+      const negativeForms = [
+        'tidak sehat',
+        'Tidak Sehat',
+        'kurang sehat',
+        'belum sehat',
+        'bukan sehat',
+        'not healthy',
+        'unhealthy',
+        'Tanaman Tidak Sehat',
+        'Daun Kurang Sehat',
+        'Plant Not Healthy',
+        'Tomato_Unhealthy',
+      ];
+
+      for (final label in negativeForms) {
+        expect(
+          DrugRepository.isHealthyLabel(label),
+          isFalse,
+          reason: '"$label" must NOT be treated as healthy',
+        );
+        expect(
+          DrugRepository.isHealthyOrUndetectedLabel(label),
+          isFalse,
+          reason: '"$label" must NOT be treated as healthy or undetected',
+        );
+      }
+
+      // Case 7: Tomat | Tidak Sehat | tomato_late_blight => tomato_late_blight
+      final classified = DrugRepository.classifyDisease(
+        plantType: 'Tomat',
+        diseaseLabels: ['Tidak Sehat'],
+        diseaseCode: 'tomato_late_blight',
+      );
+      expect(classified?.canonicalId, equals('tomato_late_blight'));
+      expect(
+        DrugRepository.resolveDisplayDiseaseName(
+          plantType: 'Tomat',
+          diseaseName: 'Tidak Sehat',
+          diseaseCode: 'tomato_late_blight',
+        ),
+        equals(classified!.displayName),
+      );
+
+      // Case 8: Tomat | Tanaman Sehat | tomato_late_blight => null and healthy
+      expect(DrugRepository.isHealthyLabel('Tanaman Sehat'), isTrue);
+      expect(DrugRepository.isHealthyOrUndetectedLabel('Tanaman Sehat'), isTrue);
+      expect(
+        DrugRepository.classifyDisease(
+          plantType: 'Tomat',
+          diseaseLabels: ['Tanaman Sehat'],
+          diseaseCode: 'tomato_late_blight',
+        ),
+        isNull,
+      );
+      expect(
+        DrugRepository.resolveDisplayDiseaseName(
+          plantType: 'Tomat',
+          diseaseName: 'Tanaman Sehat',
+          diseaseCode: 'tomato_late_blight',
+        ),
+        equals('Tanaman Sehat'),
+      );
+    });
   });
 }

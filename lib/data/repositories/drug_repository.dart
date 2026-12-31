@@ -45,6 +45,23 @@ class DrugRepository {
 
   static const String statusUnverified = 'belum_diverifikasi';
   static const String statusProhibited = 'dilarang';
+  static const String uncertainDiagnosisLabel = 'Diagnosis Belum Pasti';
+
+  static final RegExp _negativeHealthyPattern = RegExp(
+    r'\b(?:tidak|kurang|belum|bukan)\s+sehat\b|\bnot\s+healthy\b|\bunhealthy\b',
+  );
+
+  /// Data deskripsi dan penanganan standar saat diagnosis belum pasti
+  /// karena hasil deteksi tidak konsisten (tidak merekomendasikan pestisida).
+  static Map<String, dynamic> buildUncertainDiagnosisPestData() {
+    return <String, dynamic>{
+      'nama_penyakit': uncertainDiagnosisLabel,
+      'deskripsi_penyakit':
+          'Hasil deteksi tidak konsisten sehingga penyakit belum dapat dipastikan.',
+      'penanganan':
+          'Silakan foto ulang daun tanaman dengan jelas atau konsultasikan ke petugas penyuluh pertanian (PPL) setempat sebelum mengambil tindakan.',
+    };
+  }
 
   /// Kategori produk yang diizinkan untuk tiap jenis patogen.
   /// - Virus tidak dapat disembuhkan pestisida (selalu kosong).
@@ -673,19 +690,29 @@ class DrugRepository {
     return null;
   }
 
-  /// Mengembalikan true jika label menandakan tanaman sehat atau tidak terdeteksi/diketahui.
-  static bool isHealthyOrUndetectedLabel(String rawLabel) {
+  /// Mengembalikan true jika label menandakan diagnosis belum pasti.
+  static bool isUncertainDiagnosisLabel(String rawLabel) {
+    return normalizeDiseaseLabel(rawLabel) ==
+        normalizeDiseaseLabel(uncertainDiagnosisLabel);
+  }
+
+  /// Mengembalikan true jika label menandakan tanaman sehat.
+  /// Bentuk negatif ('tidak sehat', 'kurang sehat', 'belum sehat', 'bukan sehat',
+  /// 'not healthy', 'unhealthy') selalu dianggap TIDAK sehat.
+  static bool isHealthyLabel(String rawLabel) {
     final normalized = normalizeDiseaseLabel(rawLabel);
     if (normalized.isEmpty) return false;
+    if (_negativeHealthyPattern.hasMatch(normalized)) return false;
     final tokens = normalized.split(' ');
-    return normalized == 'sehat' ||
-        normalized == 'tanaman sehat' ||
-        normalized == 'daun sehat' ||
-        tokens.contains('sehat') ||
-        normalized == 'healthy' ||
-        tokens.contains('healthy') ||
-        normalized == 'tidak terdeteksi' ||
-        normalized == 'tidak diketahui';
+    return tokens.contains('sehat') || tokens.contains('healthy');
+  }
+
+  /// Mengembalikan true jika label menandakan tanaman sehat atau tidak terdeteksi/diketahui.
+  static bool isHealthyOrUndetectedLabel(String rawLabel) {
+    if (isHealthyLabel(rawLabel)) return true;
+    final normalized = normalizeDiseaseLabel(rawLabel);
+    if (normalized.isEmpty) return false;
+    return normalized == 'tidak terdeteksi' || normalized == 'tidak diketahui';
   }
 
   static bool _containsVirusWord(String rawLabel) {
@@ -783,9 +810,10 @@ class DrugRepository {
     final crop = normalizePlantType(plantType);
     if (crop.isEmpty) return null;
 
-    // 1. Sehat / tidak terdeteksi selalu mengalahkan disease_code.
+    // 1. Sehat / tidak terdeteksi / diagnosis belum pasti selalu mengalahkan disease_code.
     for (final label in diseaseLabels) {
-      if (isHealthyOrUndetectedLabel(label)) {
+      if (isHealthyOrUndetectedLabel(label) ||
+          isUncertainDiagnosisLabel(label)) {
         return null;
       }
     }
@@ -857,19 +885,36 @@ class DrugRepository {
       return diseaseName;
     }
 
+    if (isUncertainDiagnosisLabel(trimmedName)) {
+      return uncertainDiagnosisLabel;
+    }
+
     final byNameOnly = classifyDisease(
       plantType: plantType,
       diseaseLabels: [trimmedName],
     );
-    if (byNameOnly != null) {
-      return diseaseName;
-    }
-
+    final byCode = resolveDiseaseCode(
+      plantType: plantType,
+      diseaseCode: diseaseCode,
+    );
     final resolved = classifyDisease(
       plantType: plantType,
       diseaseLabels: [trimmedName],
       diseaseCode: diseaseCode,
     );
+
+    if (byCode != null &&
+        resolved == null &&
+        (byNameOnly != null ||
+            (_containsVirusWord(trimmedName) &&
+                byCode.pathogenType != PathogenType.virus))) {
+      return uncertainDiagnosisLabel;
+    }
+
+    if (byNameOnly != null) {
+      return diseaseName;
+    }
+
     if (resolved != null) {
       return resolved.displayName;
     }
@@ -883,7 +928,8 @@ class DrugRepository {
     required List<String> diseaseLabels,
     String? diseaseCode,
   }) {
-    if (diseaseLabels.any(isHealthyOrUndetectedLabel)) {
+    if (diseaseLabels.any(isHealthyOrUndetectedLabel) ||
+        diseaseLabels.any(isUncertainDiagnosisLabel)) {
       return false;
     }
     final profile = classifyDisease(

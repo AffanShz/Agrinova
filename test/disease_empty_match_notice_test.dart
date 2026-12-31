@@ -502,5 +502,185 @@ void main() {
 
       expect(find.byType(NoDrugMatchNotice), findsNothing);
     });
+
+    test('NoDrugMatchNotice.shouldShow treats negative healthy forms and Diagnosis Belum Pasti as non-healthy',
+        () {
+      const negativeForms = [
+        'tidak sehat',
+        'Tidak Sehat',
+        'kurang sehat',
+        'belum sehat',
+        'bukan sehat',
+        'not healthy',
+        'unhealthy',
+      ];
+      for (final label in negativeForms) {
+        expect(
+          NoDrugMatchNotice.shouldShow(
+            diseaseLabel: label,
+            recommendedDrugs: const [],
+          ),
+          isTrue,
+          reason: 'Notice must be shown for non-healthy label "$label"',
+        );
+      }
+
+      expect(
+        NoDrugMatchNotice.shouldShow(
+          diseaseLabel: DrugRepository.uncertainDiagnosisLabel,
+          recommendedDrugs: const [],
+        ),
+        isTrue,
+      );
+
+      expect(
+        NoDrugMatchNotice.shouldShow(
+          diseaseLabel: 'Tanaman Sehat',
+          recommendedDrugs: const [],
+        ),
+        isFalse,
+      );
+    });
+
+    testWidgets(
+        'ScannerView and HistoryDetailScreen show uncertain-diagnosis notice (not missing-from-catalog) for Diagnosis Belum Pasti',
+        (tester) async {
+      // Verify both id.json and en.json define localized uncertain-diagnosis strings
+      final enJson = jsonDecode(
+        File('assets/translations/en.json').readAsStringSync(),
+      ) as Map<String, dynamic>;
+      expect(
+        (_idTranslations['scanner'] as Map<String, dynamic>)['uncertain_diagnosis_title'],
+        isNotEmpty,
+      );
+      expect(
+        (_idTranslations['scanner'] as Map<String, dynamic>)['uncertain_diagnosis_body'],
+        isNotEmpty,
+      );
+      expect(
+        (enJson['scanner'] as Map<String, dynamic>)['uncertain_diagnosis_title'],
+        isNotEmpty,
+      );
+      expect(
+        (enJson['scanner'] as Map<String, dynamic>)['uncertain_diagnosis_body'],
+        isNotEmpty,
+      );
+
+      // 1. ScannerView
+      final bloc = _SeededScannerBloc(
+        ScannerSuccess(
+          imagePath: '/tmp/nonexistent.jpg',
+          cloudImageUrl: '',
+          label: DrugRepository.uncertainDiagnosisLabel,
+          confidence: 0.82,
+          plantType: 'Tomat',
+          pestData: DrugRepository.buildUncertainDiagnosisPestData(),
+          recommendedDrugs: const [],
+        ),
+      );
+      addTearDown(bloc.close);
+
+      await tester.pumpWidget(
+        _wrapWithLocalization(
+          BlocProvider<ScannerBloc>.value(
+            value: bloc,
+            child: const ScannerView(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byKey(const Key('uncertain_diagnosis_notice')), findsOneWidget);
+      expect(find.byKey(const Key('no_matching_drug_notice')), findsNothing);
+      expect(find.byKey(const Key('viral_disease_notice')), findsNothing);
+      expect(find.textContaining('Belum Ada Obat yang Cocok'), findsNothing);
+      expect(find.textContaining('tidak konsisten'), findsWidgets);
+
+      // 2. HistoryDetailScreen
+      await tester.pumpWidget(
+        _wrapWithLocalization(
+          HistoryDetailScreen(
+            key: const ValueKey('history_uncertain'),
+            item: PredictionHistory(
+              id: 'h-uncertain',
+              userId: 'u-1',
+              imageUrl: '',
+              plantType: 'Tomat',
+              disease: DrugRepository.uncertainDiagnosisLabel,
+              confidence: 0.82,
+              severity: 'Pending',
+              status: 'Success',
+              createdAt: DateTime(2026, 6, 1),
+            ),
+            drugRepository: DrugRepository(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byKey(const Key('uncertain_diagnosis_notice')), findsOneWidget);
+      expect(find.byKey(const Key('no_matching_drug_notice')), findsNothing);
+      expect(find.byKey(const Key('viral_disease_notice')), findsNothing);
+      expect(find.textContaining('Belum Ada Obat yang Cocok'), findsNothing);
+      expect(find.text('Rekomendasi Produk Obat'), findsNothing);
+    });
+
+    testWidgets(
+        'HistoryDetailScreen treats negative healthy forms as NOT healthy and Tanaman Sehat as healthy',
+        (tester) async {
+      await tester.pumpWidget(
+        _wrapWithLocalization(
+          HistoryDetailScreen(
+            key: const ValueKey('history_tidak_sehat'),
+            item: PredictionHistory(
+              id: 'h-tidak-sehat',
+              userId: 'u-1',
+              imageUrl: '',
+              plantType: 'Tomat',
+              disease: 'Tidak Sehat',
+              confidence: 0.80,
+              severity: 'Pending',
+              status: 'Success',
+              createdAt: DateTime(2026, 6, 1),
+            ),
+            drugRepository: DrugRepository(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byIcon(Icons.warning_amber_outlined), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle_outline), findsNothing);
+      expect(find.byKey(const Key('no_matching_drug_notice')), findsOneWidget);
+
+      await tester.pumpWidget(
+        _wrapWithLocalization(
+          HistoryDetailScreen(
+            key: const ValueKey('history_tanaman_sehat'),
+            item: PredictionHistory(
+              id: 'h-tanaman-sehat',
+              userId: 'u-1',
+              imageUrl: '',
+              plantType: 'Tomat',
+              disease: 'Tanaman Sehat',
+              confidence: 0.95,
+              severity: 'Rendah',
+              status: 'Success',
+              createdAt: DateTime(2026, 6, 1),
+            ),
+            drugRepository: DrugRepository(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
+      expect(find.byIcon(Icons.warning_amber_outlined), findsNothing);
+      expect(find.byType(NoDrugMatchNotice), findsNothing);
+    });
   });
 }

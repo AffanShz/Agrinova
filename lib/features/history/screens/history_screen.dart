@@ -6,6 +6,7 @@ import '../bloc/history_bloc.dart';
 import '../bloc/history_event.dart';
 import '../bloc/history_state.dart';
 import '../../../data/models/prediction_history.dart';
+import '../../../data/repositories/drug_repository.dart';
 import 'history_detail_screen.dart';
 
 class HistoryScreen extends StatelessWidget {
@@ -228,8 +229,7 @@ class _HistoryCard extends StatelessWidget {
   const _HistoryCard({required this.item, required this.onDelete, required this.onTap});
 
   Color _getStatusColor() {
-    final disease = item.disease.toLowerCase();
-    if (disease.contains('sehat') || disease.contains('healthy')) {
+    if (DrugRepository.isHealthyLabel(item.disease)) {
       return const Color(0xFF2E7D32);
     } else if (item.confidence > 0.85) {
       return const Color(0xFFB71C1C);

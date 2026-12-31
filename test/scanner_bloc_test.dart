@@ -120,6 +120,47 @@ void main() {
         diseaseCode: 'tomato_late_blight',
       );
       expect(conflictingCode, isEmpty);
+
+      final uncertainDrugs = await scannerBloc.getRecommendedDrugsForTesting(
+        plantType: 'Tomat',
+        finalLabel: 'Diagnosis Belum Pasti',
+        searchName: 'Diagnosis Belum Pasti',
+        rawLabel: 'Busuk Daun',
+        diseaseCode: 'tomato_bacterial_spot',
+      );
+      expect(uncertainDrugs, isEmpty);
+    });
+
+    test('buildAutoDetectPestData returns inconsistent-detection guidance without Gemini recommendation or Supabase data for Diagnosis Belum Pasti',
+        () {
+      final pestData = ScannerBloc.buildAutoDetectPestData(
+        resolvedDiseaseName: 'Diagnosis Belum Pasti',
+        rawDiseaseName: 'Busuk Daun',
+        geminiResult: const {
+          'description': 'Deskripsi Gemini yang tidak boleh dipakai',
+          'recommendation': 'Semprot fungisida mankozeb segera',
+          'prevention': 'Pencegahan Gemini',
+        },
+        supabasePestData: const {
+          'nama_penyakit': 'Busuk Daun',
+          'deskripsi_penyakit': 'Data Supabase yang tidak boleh dipakai',
+          'penanganan': 'Gunakan fungisida dari Supabase',
+          'obat': 'Obat Supabase',
+        },
+      );
+
+      expect(pestData, isNotNull);
+      expect(pestData!['nama_penyakit'], equals('Diagnosis Belum Pasti'));
+      expect(pestData['deskripsi_penyakit'], contains('tidak konsisten'));
+      expect(pestData['penanganan'], contains('foto ulang'));
+      expect(pestData['penanganan'], contains('PPL'));
+      expect(pestData['obat'], isNull);
+
+      final combinedText = pestData.values.join(' ').toLowerCase();
+      expect(combinedText, isNot(contains('mankozeb')));
+      expect(combinedText, isNot(contains('fungisida')));
+      expect(combinedText, isNot(contains('supabase')));
+      expect(combinedText, isNot(contains('gemini')));
     });
   });
 }

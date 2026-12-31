@@ -198,34 +198,33 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
             'PestScanner: Upload image for history failed (non-fatal): $e');
       }
 
-      // Ambil detail penyakit dari DB jika ada
-      Map<String, dynamic>? pestData;
+      // Ambil detail penyakit dari DB jika ada (kecuali sehat atau diagnosis belum pasti)
       final isHealthy = DrugRepository.isHealthyOrUndetectedLabel(diseaseName);
-      if (!isHealthy) {
-        pestData = await _pestService.fetchDiseaseDetailByName(
+      final isUncertain =
+          DrugRepository.isUncertainDiagnosisLabel(resolvedDiseaseName);
+      Map<String, dynamic>? supabasePestData;
+      if (!isHealthy && !isUncertain) {
+        supabasePestData = await _pestService.fetchDiseaseDetailByName(
           plantType: detectedPlant,
           name: resolvedDiseaseName,
         );
-
-        // Jika tidak ada di DB, buat map pestData sintetis dari analisis Gemini Vision
-        pestData ??= {
-          'nama_penyakit': resolvedDiseaseName,
-          'deskripsi': geminiResult['description'] ??
-              'Penyakit terdeteksi melalui AI Gemini Vision.',
-          'tindakan': geminiResult['recommendation'] ??
-              'Lakukan penanganan dengan obat/pupuk yang sesuai.',
-          'pencegahan': geminiResult['prevention'] ??
-              'Jaga kebersihan lahan dan pola irigasi.',
-        };
       }
-
-      final drugResult = await _loadRecommendedDrugs(
-        plantType: detectedPlant,
-        finalLabel: resolvedDiseaseName,
-        searchName: resolvedDiseaseName,
-        rawLabel: diseaseName,
-        diseaseCode: diseaseCode,
+      final pestData = buildAutoDetectPestData(
+        resolvedDiseaseName: resolvedDiseaseName,
+        rawDiseaseName: diseaseName,
+        geminiResult: geminiResult,
+        supabasePestData: supabasePestData,
       );
+
+      final drugResult = isUncertain
+          ? (drugs: const <Map<String, dynamic>>[], loadFailed: false)
+          : await _loadRecommendedDrugs(
+              plantType: detectedPlant,
+              finalLabel: resolvedDiseaseName,
+              searchName: resolvedDiseaseName,
+              rawLabel: diseaseName,
+              diseaseCode: diseaseCode,
+            );
 
       // Simpan histori
       final userId = Supabase.instance.client.auth.currentUser?.id;
@@ -250,7 +249,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         pestData: pestData,
         recommendedDrugs: drugResult.drugs,
         drugCatalogLoadFailed: drugResult.loadFailed,
-        diseaseCode: diseaseCode,
+        diseaseCode: isUncertain ? null : diseaseCode,
       ));
     } catch (e) {
       debugPrint('ScannerBloc error: $e');
@@ -375,6 +374,31 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
   }
 
   @visibleForTesting
+  static Map<String, dynamic>? buildAutoDetectPestData({
+    required String resolvedDiseaseName,
+    required String rawDiseaseName,
+    required Map<String, dynamic> geminiResult,
+    Map<String, dynamic>? supabasePestData,
+  }) {
+    if (DrugRepository.isUncertainDiagnosisLabel(resolvedDiseaseName)) {
+      return DrugRepository.buildUncertainDiagnosisPestData();
+    }
+    if (DrugRepository.isHealthyOrUndetectedLabel(rawDiseaseName)) {
+      return null;
+    }
+    return supabasePestData ??
+        {
+          'nama_penyakit': resolvedDiseaseName,
+          'deskripsi': geminiResult['description'] ??
+              'Penyakit terdeteksi melalui AI Gemini Vision.',
+          'tindakan': geminiResult['recommendation'] ??
+              'Lakukan penanganan dengan obat/pupuk yang sesuai.',
+          'pencegahan': geminiResult['prevention'] ??
+              'Jaga kebersihan lahan dan pola irigasi.',
+        };
+  }
+
+  @visibleForTesting
   Future<List<Map<String, dynamic>>> getRecommendedDrugsForTesting({
     required String plantType,
     required String finalLabel,
@@ -401,7 +425,8 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     String? diseaseCode,
   }) async {
     if (finalLabel.trim().isEmpty ||
-        DrugRepository.isHealthyOrUndetectedLabel(finalLabel)) {
+        DrugRepository.isHealthyOrUndetectedLabel(finalLabel) ||
+        DrugRepository.isUncertainDiagnosisLabel(finalLabel)) {
       return (drugs: const <Map<String, dynamic>>[], loadFailed: false);
     }
 
@@ -438,7 +463,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     final normalized = label.trim().toLowerCase();
 
     // Healthy untuk semua tanaman
-    if (normalized.contains('healthy') || normalized.contains('sehat')) {
+    if (DrugRepository.isHealthyLabel(label)) {
       return 'Sehat';
     }
 

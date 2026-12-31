@@ -27,12 +27,8 @@ class NoDrugMatchNotice extends StatelessWidget {
     if (isLoading || catalogLoadFailed) return false;
     if (recommendedDrugs.isNotEmpty) return false;
 
-    final normalized = diseaseLabel.trim().toLowerCase();
-    if (normalized.isEmpty ||
-        normalized == 'tidak diketahui' ||
-        normalized == 'tidak terdeteksi' ||
-        normalized.contains('sehat') ||
-        normalized.contains('healthy')) {
+    if (diseaseLabel.trim().isEmpty ||
+        DrugRepository.isHealthyOrUndetectedLabel(diseaseLabel)) {
       return false;
     }
 
@@ -41,21 +37,53 @@ class NoDrugMatchNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isViral = DrugRepository.isViralDisease(
-      plantType: plantType,
-      diseaseLabels: diseaseLabels,
-      diseaseCode: diseaseCode,
-    );
+    final isUncertain =
+        diseaseLabels.any(DrugRepository.isUncertainDiagnosisLabel);
+    final isViral = !isUncertain &&
+        DrugRepository.isViralDisease(
+          plantType: plantType,
+          diseaseLabels: diseaseLabels,
+          diseaseCode: diseaseCode,
+        );
 
-    final bgColor =
-        isViral ? const Color(0xFFFFF3E0) : const Color(0xFFF1F8E9);
-    final borderColor =
-        isViral ? Colors.deepOrange.shade300 : Colors.green.shade300;
-    final accentColor =
-        isViral ? Colors.deepOrange.shade800 : const Color(0xFF2E7D32);
+    final bgColor = isUncertain
+        ? const Color(0xFFFFF8E1)
+        : isViral
+            ? const Color(0xFFFFF3E0)
+            : const Color(0xFFF1F8E9);
+    final borderColor = isUncertain
+        ? Colors.amber.shade400
+        : isViral
+            ? Colors.deepOrange.shade300
+            : Colors.green.shade300;
+    final accentColor = isUncertain
+        ? Colors.amber.shade900
+        : isViral
+            ? Colors.deepOrange.shade800
+            : const Color(0xFF2E7D32);
+    final noticeKey = isUncertain
+        ? 'uncertain_diagnosis_notice'
+        : isViral
+            ? 'viral_disease_notice'
+            : 'no_matching_drug_notice';
+    final iconData = isUncertain
+        ? Icons.help_outline_rounded
+        : isViral
+            ? Icons.coronavirus_outlined
+            : Icons.support_agent_outlined;
+    final titleText = isUncertain
+        ? 'scanner.uncertain_diagnosis_title'.tr()
+        : isViral
+            ? 'scanner.viral_notice_title'.tr()
+            : 'scanner.no_drug_match_title'.tr();
+    final bodyText = isUncertain
+        ? 'scanner.uncertain_diagnosis_body'.tr()
+        : isViral
+            ? 'scanner.viral_notice_body'.tr()
+            : 'scanner.no_drug_match_body'.tr();
 
     return Container(
-      key: Key(isViral ? 'viral_disease_notice' : 'no_matching_drug_notice'),
+      key: Key(noticeKey),
       width: double.infinity,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -73,9 +101,7 @@ class NoDrugMatchNotice extends StatelessWidget {
               borderRadius: BorderRadius.circular(10),
             ),
             child: Icon(
-              isViral
-                  ? Icons.coronavirus_outlined
-                  : Icons.support_agent_outlined,
+              iconData,
               color: accentColor,
               size: 22,
             ),
@@ -86,9 +112,7 @@ class NoDrugMatchNotice extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  isViral
-                      ? 'scanner.viral_notice_title'.tr()
-                      : 'scanner.no_drug_match_title'.tr(),
+                  titleText,
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.bold,
@@ -97,9 +121,7 @@ class NoDrugMatchNotice extends StatelessWidget {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  isViral
-                      ? 'scanner.viral_notice_body'.tr()
-                      : 'scanner.no_drug_match_body'.tr(),
+                  bodyText,
                   style: TextStyle(
                     fontSize: 13.5,
                     color: Colors.grey.shade800,

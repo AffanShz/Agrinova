@@ -206,6 +206,8 @@
         "no_drug_match_title": "No Suitable Product in Catalog",
         "no_drug_match_body": "No suitable product for this disease is available in our catalog. Please consult a local agricultural extension officer (PPL) before applying any pesticide.",
         "viral_notice_title": "Viral Disease",
-        "viral_notice_body": "Pesticides do not cure viral diseases. Remove and destroy infected plants, and control insect vectors such as whiteflies or aphids."
+        "viral_notice_body": "Pesticides do not cure viral diseases. Remove and destroy infected plants, and control insect vectors such as whiteflies or aphids.",
+        "uncertain_diagnosis_title": "Uncertain Diagnosis",
+        "uncertain_diagnosis_body": "The detection result is inconsistent, so pesticide recommendations are not shown. Please retake a clear photo of the leaf or consult a local agricultural extension officer (PPL)."
     }
 }

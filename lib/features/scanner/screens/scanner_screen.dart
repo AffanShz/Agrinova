@@ -516,8 +516,7 @@ class ScannerView extends StatelessWidget {
   }
 
   Widget _buildResultView(BuildContext context, ScannerSuccess state) {
-    final isHealthy = state.label.toLowerCase().contains('sehat') ||
-        state.label.toLowerCase().contains('healthy');
+    final isHealthy = DrugRepository.isHealthyLabel(state.label);
     final statusColor =
         isHealthy ? const Color(0xFF2E7D32) : const Color(0xFFB71C1C);
     final statusBgColor = statusColor.withValues(alpha: 0.08);
@@ -710,8 +709,8 @@ class ScannerView extends StatelessWidget {
               ),
               const SizedBox(height: 24),
             ],
-          ] else if (state.label != 'Sehat' &&
-              state.label != 'Tidak Terdeteksi') ...[
+          ] else if (!DrugRepository.isHealthyOrUndetectedLabel(
+              state.label)) ...[
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(

@@ -49,14 +49,17 @@ class _HistoryDetailScreenState extends State<HistoryDetailScreen> {
 
   Future<void> _loadDetail() async {
     final item = widget.item;
-    final isHealthy = item.disease.toLowerCase().contains('sehat') ||
-        item.disease.toLowerCase().contains('healthy');
+    final isHealthy = DrugRepository.isHealthyLabel(item.disease);
+    final isUncertain =
+        DrugRepository.isUncertainDiagnosisLabel(item.disease);
 
     Map<String, dynamic>? pestData;
     List<Map<String, dynamic>> drugs = [];
     bool drugCatalogLoadFailed = false;
 
-    if (!isHealthy) {
+    if (isUncertain) {
+      pestData = DrugRepository.buildUncertainDiagnosisPestData();
+    } else if (!isHealthy) {
       try {
         pestData = await _pestService.fetchDiseaseDetailByName(
           plantType: item.plantType,
@@ -88,8 +91,7 @@ class _HistoryDetailScreenState extends State<HistoryDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
-    final isHealthy = item.disease.toLowerCase().contains('sehat') ||
-        item.disease.toLowerCase().contains('healthy');
+    final isHealthy = DrugRepository.isHealthyLabel(item.disease);
     final statusColor =
         isHealthy ? const Color(0xFF2E7D32) : const Color(0xFFB71C1C);
     final statusBgColor = statusColor.withValues(alpha: 0.08);
@@ -572,8 +574,8 @@ class _HistoryDetailScreenState extends State<HistoryDetailScreen> {
         child: SafeArea(
           child: ElevatedButton.icon(
             onPressed: () {
-              final isHealthy = widget.item.disease.toLowerCase().contains('sehat') ||
-                  widget.item.disease.toLowerCase().contains('healthy');
+              final isHealthy =
+                  DrugRepository.isHealthyLabel(widget.item.disease);
               final prompt = isHealthy
                   ? 'Saya melihat kembali riwayat analisis tanaman ${widget.item.plantType} yang berstatus Sehat (${(widget.item.confidence * 100).toStringAsFixed(1)}%). '
                       'Tolong berikan rekomendasi perawatan tanaman dan pemupukan yang ideal agar tanaman tetap prima.'
