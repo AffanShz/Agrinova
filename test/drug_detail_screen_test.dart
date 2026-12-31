@@ -1,8 +1,24 @@
 import 'dart:convert';
+import 'dart:io';
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:agrinova/features/drugs/screens/drug_detail_screen.dart';
+
+class _InMemoryAssetLoader extends AssetLoader {
+  final Map<String, dynamic> translations;
+  const _InMemoryAssetLoader(this.translations);
+
+  @override
+  Future<Map<String, dynamic>?> load(String path, Locale locale) async {
+    return translations;
+  }
+}
+
+late Map<String, dynamic> _idTranslations;
 
 Future<List<Map<String, dynamic>>> _loadRawCatalog() async {
   final jsonString = await rootBundle.loadString('katalog_obat_tanaman.json');
@@ -16,17 +32,30 @@ Future<void> _pumpDetailScreen(
   TextScaler textScaler = TextScaler.noScaling,
 }) async {
   await tester.pumpWidget(
-    MaterialApp(
-      theme: ThemeData(useMaterial3: true),
-      home: MediaQuery(
-        data: MediaQueryData(
-          size: const Size(390, 844),
-          textScaler: textScaler,
+    EasyLocalization(
+      supportedLocales: const [Locale('id'), Locale('en')],
+      path: 'assets/translations',
+      fallbackLocale: const Locale('id'),
+      startLocale: const Locale('id'),
+      assetLoader: _InMemoryAssetLoader(_idTranslations),
+      child: Builder(
+        builder: (context) => MaterialApp(
+          theme: ThemeData(useMaterial3: true),
+          localizationsDelegates: context.localizationDelegates,
+          supportedLocales: context.supportedLocales,
+          locale: context.locale,
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: const Size(390, 844),
+              textScaler: textScaler,
+            ),
+            child: DrugDetailScreen(drug: drug),
+          ),
         ),
-        child: DrugDetailScreen(drug: drug),
       ),
     ),
   );
+  await tester.pump();
   await tester.pump();
 }
 
@@ -36,6 +65,10 @@ void main() {
   late List<Map<String, dynamic>> rawCatalog;
 
   setUpAll(() async {
+    SharedPreferences.setMockInitialValues({});
+    await EasyLocalization.ensureInitialized();
+    final idJson = File('assets/translations/id.json').readAsStringSync();
+    _idTranslations = jsonDecode(idJson) as Map<String, dynamic>;
     rawCatalog = await _loadRawCatalog();
   });
 
@@ -224,8 +257,14 @@ void main() {
 
       expect(disclaimer, findsOneWidget);
       expect(buyButton, findsOneWidget);
-      expect(find.textContaining('label'), findsWidgets);
-      expect(find.textContaining('PPL'), findsOneWidget);
+      expect(
+        find.descendant(of: disclaimer, matching: find.textContaining('label')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: disclaimer, matching: find.textContaining('PPL')),
+        findsOneWidget,
+      );
       expect(find.textContaining('sebelum digunakan'), findsOneWidget);
       expect(find.textContaining('sebelum aplikasi'), findsNothing);
 
@@ -239,6 +278,36 @@ void main() {
       await _pumpDetailScreen(tester, noLink);
       expect(find.byKey(const Key('buy_bar_safety_disclaimer')), findsNothing);
       expect(find.text('Beli Obat'), findsNothing);
+    });
+
+    testWidgets('shows permit status and pre-harvest interval when phi_hari is present', (tester) async {
+      final dithane = rawCatalog.firstWhere((d) => d['id'] == 'FNG-001');
+      await _pumpDetailScreen(tester, dithane);
+
+      final permitCard = find.byKey(const Key('drug_permit_status_card'));
+      final phiInfo = find.byKey(const Key('drug_phi_info'));
+
+      expect(permitCard, findsOneWidget);
+      expect(find.text('Belum Diverifikasi'), findsOneWidget);
+      expect(
+        find.descendant(of: permitCard, matching: find.textContaining('PPL')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('terdaftar'), findsNothing);
+      expect(phiInfo, findsOneWidget);
+      expect(find.text('7 hari sebelum panen'), findsOneWidget);
+    });
+
+    testWidgets('hides pre-harvest interval when phi_hari is null', (tester) async {
+      final biomax = rawCatalog.firstWhere((d) => d['id'] == 'ORG-001');
+      expect(biomax['phi_hari'], isNull);
+
+      await _pumpDetailScreen(tester, biomax);
+
+      expect(find.byKey(const Key('drug_permit_status_card')), findsOneWidget);
+      expect(find.text('Belum Diverifikasi'), findsOneWidget);
+      expect(find.byKey(const Key('drug_phi_info')), findsNothing);
+      expect(find.textContaining('hari sebelum panen'), findsNothing);
     });
 
     testWidgets('does not overflow across text scales', (tester) async {

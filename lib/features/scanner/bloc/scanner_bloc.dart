@@ -97,7 +97,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       final finalLabel =
           pestData != null ? pestData['nama_penyakit'] : searchName;
 
-      final recommendedDrugs = await _getRecommendedDrugs(
+      final drugResult = await _loadRecommendedDrugs(
         plantType: 'Tomat',
         finalLabel: finalLabel,
         searchName: searchName,
@@ -136,7 +136,8 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         confidence: confidence,
         plantType: 'Tomat',
         pestData: pestData,
-        recommendedDrugs: recommendedDrugs,
+        recommendedDrugs: drugResult.drugs,
+        drugCatalogLoadFailed: drugResult.loadFailed,
       ));
     } catch (e) {
       emit(ScannerError('Gagal menjalankan model lokal: ${e.toString()}'));
@@ -173,9 +174,20 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       final detectedPlant =
           (geminiResult['plant_type'] ?? 'Tanaman').toString();
       final diseaseName = (geminiResult['disease_name'] ?? 'Sehat').toString();
+      final rawDiseaseCode = geminiResult['disease_code'];
+      final diseaseCode =
+          (rawDiseaseCode is String && rawDiseaseCode.trim().isNotEmpty)
+              ? rawDiseaseCode.trim()
+              : null;
       final confidence = (geminiResult['confidence'] is num)
           ? (geminiResult['confidence'] as num).toDouble()
           : 0.90;
+
+      final resolvedDiseaseName = DrugRepository.resolveDisplayDiseaseName(
+        plantType: detectedPlant,
+        diseaseName: diseaseName,
+        diseaseCode: diseaseCode,
+      );
 
       // Upload gambar ke cloud storage (hanya untuk histori)
       String cloudImageUrl = '';
@@ -186,34 +198,33 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
             'PestScanner: Upload image for history failed (non-fatal): $e');
       }
 
-      // Ambil detail penyakit dari DB jika ada
-      Map<String, dynamic>? pestData;
-      final isHealthy = diseaseName.toLowerCase() == 'sehat' ||
-          diseaseName.toLowerCase() == 'healthy';
-      if (!isHealthy) {
-        pestData = await _pestService.fetchDiseaseDetailByName(
+      // Ambil detail penyakit dari DB jika ada (kecuali sehat atau diagnosis belum pasti)
+      final isHealthy = DrugRepository.isHealthyOrUndetectedLabel(diseaseName);
+      final isUncertain =
+          DrugRepository.isUncertainDiagnosisLabel(resolvedDiseaseName);
+      Map<String, dynamic>? supabasePestData;
+      if (!isHealthy && !isUncertain) {
+        supabasePestData = await _pestService.fetchDiseaseDetailByName(
           plantType: detectedPlant,
-          name: diseaseName,
+          name: resolvedDiseaseName,
         );
-
-        // Jika tidak ada di DB, buat map pestData sintetis dari analisis Gemini Vision
-        pestData ??= {
-          'nama_penyakit': diseaseName,
-          'deskripsi': geminiResult['description'] ??
-              'Penyakit terdeteksi melalui AI Gemini Vision.',
-          'tindakan': geminiResult['recommendation'] ??
-              'Lakukan penanganan dengan obat/pupuk yang sesuai.',
-          'pencegahan': geminiResult['prevention'] ??
-              'Jaga kebersihan lahan dan pola irigasi.',
-        };
       }
-
-      final recommendedDrugs = await _getRecommendedDrugs(
-        plantType: detectedPlant,
-        finalLabel: diseaseName,
-        searchName: diseaseName,
-        rawLabel: diseaseName,
+      final pestData = buildAutoDetectPestData(
+        resolvedDiseaseName: resolvedDiseaseName,
+        rawDiseaseName: diseaseName,
+        geminiResult: geminiResult,
+        supabasePestData: supabasePestData,
       );
+
+      final drugResult = isUncertain
+          ? (drugs: const <Map<String, dynamic>>[], loadFailed: false)
+          : await _loadRecommendedDrugs(
+              plantType: detectedPlant,
+              finalLabel: resolvedDiseaseName,
+              searchName: resolvedDiseaseName,
+              rawLabel: diseaseName,
+              diseaseCode: diseaseCode,
+            );
 
       // Simpan histori
       final userId = Supabase.instance.client.auth.currentUser?.id;
@@ -222,7 +233,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
           'user_id': userId,
           'image_url': cloudImageUrl,
           'plant_type': detectedPlant,
-          'disease': diseaseName,
+          'disease': resolvedDiseaseName,
           'confidence': confidence,
           'severity': 'Pending',
           'status': 'Success',
@@ -232,11 +243,13 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       emit(ScannerSuccess(
         imagePath: imagePath,
         cloudImageUrl: cloudImageUrl,
-        label: diseaseName,
+        label: resolvedDiseaseName,
         confidence: confidence,
         plantType: detectedPlant,
         pestData: pestData,
-        recommendedDrugs: recommendedDrugs,
+        recommendedDrugs: drugResult.drugs,
+        drugCatalogLoadFailed: drugResult.loadFailed,
+        diseaseCode: isUncertain ? null : diseaseCode,
       ));
     } catch (e) {
       debugPrint('ScannerBloc error: $e');
@@ -324,7 +337,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
           pestData != null ? pestData['nama_penyakit'] : searchName;
 
       // 5. Cari obat rekomendasi dari JSON
-      final recommendedDrugs = await _getRecommendedDrugs(
+      final drugResult = await _loadRecommendedDrugs(
         plantType: plantType,
         finalLabel: finalLabel,
         searchName: searchName,
@@ -352,11 +365,37 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         confidence: confidence,
         plantType: plantType,
         pestData: pestData,
-        recommendedDrugs: recommendedDrugs,
+        recommendedDrugs: drugResult.drugs,
+        drugCatalogLoadFailed: drugResult.loadFailed,
       ));
     } catch (e) {
       emit(ScannerError('Terjadi kesalahan saat analisis: ${e.toString()}'));
     }
+  }
+
+  @visibleForTesting
+  static Map<String, dynamic>? buildAutoDetectPestData({
+    required String resolvedDiseaseName,
+    required String rawDiseaseName,
+    required Map<String, dynamic> geminiResult,
+    Map<String, dynamic>? supabasePestData,
+  }) {
+    if (DrugRepository.isUncertainDiagnosisLabel(resolvedDiseaseName)) {
+      return DrugRepository.buildUncertainDiagnosisPestData();
+    }
+    if (DrugRepository.isHealthyOrUndetectedLabel(rawDiseaseName)) {
+      return null;
+    }
+    return supabasePestData ??
+        {
+          'nama_penyakit': resolvedDiseaseName,
+          'deskripsi': geminiResult['description'] ??
+              'Penyakit terdeteksi melalui AI Gemini Vision.',
+          'tindakan': geminiResult['recommendation'] ??
+              'Lakukan penanganan dengan obat/pupuk yang sesuai.',
+          'pencegahan': geminiResult['prevention'] ??
+              'Jaga kebersihan lahan dan pola irigasi.',
+        };
   }
 
   @visibleForTesting
@@ -365,93 +404,43 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     required String finalLabel,
     required String searchName,
     required String rawLabel,
-  }) =>
-      _getRecommendedDrugs(
-        plantType: plantType,
-        finalLabel: finalLabel,
-        searchName: searchName,
-        rawLabel: rawLabel,
-      );
+    String? diseaseCode,
+  }) async {
+    final result = await _loadRecommendedDrugs(
+      plantType: plantType,
+      finalLabel: finalLabel,
+      searchName: searchName,
+      rawLabel: rawLabel,
+      diseaseCode: diseaseCode,
+    );
+    return result.drugs;
+  }
 
-  Future<List<Map<String, dynamic>>> _getRecommendedDrugs({
+  Future<({List<Map<String, dynamic>> drugs, bool loadFailed})>
+      _loadRecommendedDrugs({
     required String plantType,
     required String finalLabel,
     required String searchName,
     required String rawLabel,
+    String? diseaseCode,
   }) async {
-    List<Map<String, dynamic>> recommendedDrugs = [];
-    if (finalLabel == 'Sehat' || finalLabel == 'Tidak Terdeteksi') {
-      return recommendedDrugs;
+    if (finalLabel.trim().isEmpty ||
+        DrugRepository.isHealthyOrUndetectedLabel(finalLabel) ||
+        DrugRepository.isUncertainDiagnosisLabel(finalLabel)) {
+      return (drugs: const <Map<String, dynamic>>[], loadFailed: false);
     }
 
     try {
-      final data = await _drugRepository.fetchDrugs();
-
-      final qPlant = plantType.toLowerCase();
-      final qDisease = finalLabel.toLowerCase();
-      final qSearchName = searchName.toLowerCase();
-      final qRawLabel = rawLabel.toLowerCase();
-
-      for (final item in data) {
-        final drug = Map<String, dynamic>.from(item);
-        final sasaranRaw = drug['sasaran'];
-        final tanamanRaw = drug['tanaman'];
-
-        bool matchPlant = false;
-        if (tanamanRaw is List) {
-          matchPlant = tanamanRaw
-              .any((t) => t.toString().toLowerCase().contains(qPlant));
-        } else if (tanamanRaw != null) {
-          matchPlant = tanamanRaw.toString().toLowerCase().contains(qPlant);
-        }
-
-        bool matchDisease = false;
-        final sStr = sasaranRaw is List
-            ? sasaranRaw.join(' ').toLowerCase()
-            : sasaranRaw?.toString().toLowerCase() ?? '';
-
-        if (sStr.contains(qDisease) ||
-            sStr.contains(qSearchName) ||
-            sStr.contains(qRawLabel) ||
-            qDisease.contains(sStr) ||
-            qSearchName.contains(sStr)) {
-          matchDisease = true;
-        } else {
-          final sTokens =
-              sStr.split(RegExp(r'[^a-z0-9]')).where((e) => e.length > 4);
-          for (final t in sTokens) {
-            if (qDisease.contains(t) ||
-                qSearchName.contains(t) ||
-                qRawLabel.contains(t)) {
-              matchDisease = true;
-              break;
-            }
-          }
-        }
-
-        if (matchPlant && matchDisease) {
-          recommendedDrugs.add(drug);
-        }
-      }
-
-      if (recommendedDrugs.isEmpty) {
-        for (final item in data) {
-          final drug = Map<String, dynamic>.from(item);
-          final tanamanRaw = drug['tanaman'];
-          bool matchPlant = false;
-          if (tanamanRaw is List) {
-            matchPlant = tanamanRaw
-                .any((t) => t.toString().toLowerCase().contains(qPlant));
-          } else if (tanamanRaw != null) {
-            matchPlant = tanamanRaw.toString().toLowerCase().contains(qPlant);
-          }
-          if (matchPlant) recommendedDrugs.add(drug);
-        }
-      }
+      final drugs = await _drugRepository.recommendDrugs(
+        plantType: plantType,
+        diseaseLabels: [rawLabel, searchName, finalLabel],
+        diseaseCode: diseaseCode,
+      );
+      return (drugs: drugs, loadFailed: false);
     } catch (e) {
       debugPrint('Error loading recommended drugs: $e');
+      return (drugs: const <Map<String, dynamic>>[], loadFailed: true);
     }
-    return recommendedDrugs;
   }
 
   /// Pilih & jalankan model penyakit yang sesuai.
@@ -474,7 +463,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
     final normalized = label.trim().toLowerCase();
 
     // Healthy untuk semua tanaman
-    if (normalized.contains('healthy') || normalized.contains('sehat')) {
+    if (DrugRepository.isHealthyLabel(label)) {
       return 'Sehat';
     }
 

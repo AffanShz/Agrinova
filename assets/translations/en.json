@@ -192,5 +192,22 @@
         "contact": "Contact",
         "year": "Year Created",
         "copyright": "© 2025 AgriNova. All Rights Reserved."
+    },
+    "drugs": {
+        "permit_status_title": "Registration Status",
+        "permit_status_unverified_label": "Not Yet Verified",
+        "permit_status_unverified_desc": "This product's registration has not been verified yet. Check the product label or ask an agricultural extension officer (PPL) before use.",
+        "permit_status_prohibited_label": "Prohibited",
+        "permit_status_prohibited_desc": "This product contains an active ingredient prohibited for pesticide use under applicable regulations.",
+        "phi_title": "Pre-Harvest Interval (PHI)",
+        "phi_days": "{} days before harvest"
+    },
+    "scanner": {
+        "no_drug_match_title": "No Suitable Product in Catalog",
+        "no_drug_match_body": "No suitable product for this disease is available in our catalog. Please consult a local agricultural extension officer (PPL) before applying any pesticide.",
+        "viral_notice_title": "Viral Disease",
+        "viral_notice_body": "Pesticides do not cure viral diseases. Remove and destroy infected plants, and control insect vectors such as whiteflies or aphids.",
+        "uncertain_diagnosis_title": "Uncertain Diagnosis",
+        "uncertain_diagnosis_body": "The detection result is inconsistent, so pesticide recommendations are not shown. Please retake a clear photo of the leaf or consult a local agricultural extension officer (PPL)."
     }
 }
