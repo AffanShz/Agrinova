@@ -1,23 +1,78 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:agrinova/core/constants/colors.dart';
 import 'package:agrinova/core/services/cache_service.dart';
 import 'package:agrinova/core/services/midtrans_service.dart';
+import 'package:agrinova/core/services/secure_http_client.dart';
 import 'package:agrinova/widgets/app_toast.dart';
 import 'package:agrinova/core/services/app_logger.dart';
 
 class PurchasePremiumScreen extends StatefulWidget {
-  const PurchasePremiumScreen({super.key});
+  final MidtransService? midtransService;
+  final CacheService? cacheService;
+
+  const PurchasePremiumScreen({
+    super.key,
+    this.midtransService,
+    this.cacheService,
+  });
+
+  /// Returns a clear Indonesian error message when [createTransaction] fails
+  /// due to timeout, a network error after the request was sent, or an
+  /// invalid/missing session — in all these cases the flow MUST stop and NOT
+  /// fall back to opening the static payment link (to avoid duplicate payments).
+  /// Returns `null` only for errors where static link fallback is safe.
+  @visibleForTesting
+  static String? blockingErrorMessageForTransaction(Object error) {
+    if (error is AuthException) {
+      return 'Sesi Anda tidak valid atau telah berakhir. Silakan masuk kembali dan periksa status pembayaran Anda sebelum mencoba lagi.';
+    }
+    if (error is FunctionException &&
+        (error.status == 401 || error.status == 403)) {
+      return 'Sesi Anda tidak valid atau telah berakhir. Silakan masuk kembali dan periksa status pembayaran Anda sebelum mencoba lagi.';
+    }
+    if (error is TimeoutException ||
+        error is SocketException ||
+        error is http.ClientException ||
+        error is SecurityNetworkException ||
+        error is HandshakeException) {
+      return 'Koneksi terputus atau batas waktu habis saat membuat tagihan. Periksa status pembayaran Anda terlebih dahulu sebelum mencoba lagi untuk menghindari pembayaran ganda.';
+    }
+
+    final lower = error.toString().toLowerCase();
+    if (lower.contains('sesi tidak ditemukan') ||
+        lower.contains('sesi') ||
+        lower.contains('session') ||
+        lower.contains('unauthorized') ||
+        lower.contains('jwt') ||
+        lower.contains('401')) {
+      return 'Sesi Anda tidak valid atau telah berakhir. Silakan masuk kembali dan periksa status pembayaran Anda sebelum mencoba lagi.';
+    }
+    if (lower.contains('timeout') ||
+        lower.contains('batas waktu') ||
+        lower.contains('socket') ||
+        lower.contains('network') ||
+        lower.contains('connection') ||
+        lower.contains('clientexception') ||
+        lower.contains('failed host lookup')) {
+      return 'Koneksi terputus atau batas waktu habis saat membuat tagihan. Periksa status pembayaran Anda terlebih dahulu sebelum mencoba lagi untuk menghindari pembayaran ganda.';
+    }
+    return null;
+  }
 
   @override
   State<PurchasePremiumScreen> createState() => _PurchasePremiumScreenState();
 }
 
 class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
-  final CacheService _cacheService = CacheService();
-  final MidtransService _midtransService = MidtransService();
+  late final CacheService _cacheService = widget.cacheService ?? CacheService();
+  late final MidtransService _midtransService =
+      widget.midtransService ?? MidtransService();
   StreamSubscription<Map<String, dynamic>>? _subSubscription;
   int _selectedPlanIndex = 0;
   bool _isProcessing = false;
@@ -151,7 +206,28 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
         paymentUrl = result.redirectUrl;
         orderId = result.orderId;
       } catch (e) {
-        AppLogger().debug('Agrinova', 'createTransaction error, fallback to direct paymentLink: $e');
+        final blockingMessage =
+            PurchasePremiumScreen.blockingErrorMessageForTransaction(e);
+        if (blockingMessage != null) {
+          AppLogger().warning(
+            'PurchasePremiumScreen',
+            'Stopping payment flow to prevent duplicate payment',
+            e,
+          );
+          if (mounted) {
+            setState(() => _isProcessing = false);
+            AppToast.show(
+              context,
+              message: blockingMessage,
+              type: ToastType.error,
+            );
+          }
+          return;
+        }
+        AppLogger().debug(
+          'Agrinova',
+          'createTransaction error, fallback to direct paymentLink',
+        );
         if (paymentUrl == null) rethrow;
       }
 
@@ -159,7 +235,15 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
       setState(() => _isProcessing = false);
 
       // Buka halaman pembayaran di browser eksternal
-      await _midtransService.openPaymentUrl(paymentUrl);
+      final launched = await _midtransService.openPaymentUrl(paymentUrl);
+      if (!launched && mounted) {
+        AppToast.show(
+          context,
+          message: 'Tautan pembayaran tidak valid atau tidak dapat dibuka.',
+          type: ToastType.error,
+        );
+        return;
+      }
 
       // Tampilkan sheet verifikasi status pembayaran
       if (mounted) {
@@ -170,11 +254,12 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
         );
       }
     } catch (e) {
+      AppLogger().warning('PurchasePremiumScreen', 'Payment processing failed', e);
       if (mounted) {
         setState(() => _isProcessing = false);
         AppToast.show(
           context,
-          message: 'Terjadi kendala saat memproses tagihan: $e',
+          message: 'Terjadi kendala saat memproses tagihan. Silakan coba lagi.',
           type: ToastType.error,
         );
       }
@@ -436,8 +521,18 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
                     icon: const Icon(Icons.open_in_browser_rounded, size: 16),
                     label: const Text('Buka Halaman Pembayaran',
                         style: TextStyle(fontSize: 13)),
-                    onPressed: () =>
-                        _midtransService.openPaymentUrl(redirectUrl),
+                    onPressed: () async {
+                      final launched =
+                          await _midtransService.openPaymentUrl(redirectUrl);
+                      if (!launched && mounted) {
+                        AppToast.show(
+                          context,
+                          message:
+                              'Tautan pembayaran tidak valid atau tidak dapat dibuka.',
+                          type: ToastType.error,
+                        );
+                      }
+                    },
                   ),
 
                   const SizedBox(height: 8),

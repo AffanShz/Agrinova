@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:agrinova/core/services/app_logger.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 
 class PestService {
   SupabaseClient get _supabase {
@@ -13,8 +14,10 @@ class PestService {
     }
   }
 
-  // Timeout for requests
+  // Timeout for database queries
   static const Duration _timeout = Duration(seconds: 10);
+  // Timeout for image upload to Supabase Storage
+  static const Duration _uploadTimeout = Duration(seconds: 45);
 
   Future<List<Map<String, dynamic>>> fetchPests({String? query}) async {
     try {
@@ -22,8 +25,9 @@ class PestService {
 
       var dbQuery = _supabase.from('hama').select();
 
-      if (query != null && query.isNotEmpty) {
-        dbQuery = dbQuery.ilike('nama', '%$query%');
+      if (query != null && query.trim().isNotEmpty) {
+        final escaped = SecurityValidators.escapePostgrestLike(query.trim());
+        dbQuery = dbQuery.ilike('nama', '%$escaped%');
       }
 
       final response =
@@ -57,10 +61,11 @@ class PestService {
   /// Fetch a single pest by name
   Future<Map<String, dynamic>?> fetchPestByName(String name) async {
     try {
+      final escapedName = SecurityValidators.escapePostgrestLike(name.trim());
       final response = await _supabase
           .from('hama')
           .select()
-          .ilike('nama', name)
+          .ilike('nama', escapedName)
           .maybeSingle()
           .timeout(_timeout);
 
@@ -91,10 +96,11 @@ class PestService {
     }
 
     try {
+      final escapedName = SecurityValidators.escapePostgrestLike(name.trim());
       final response = await _supabase
           .from(table)
           .select()
-          .ilike('nama_penyakit', name)
+          .ilike('nama_penyakit', escapedName)
           .maybeSingle()
           .timeout(_timeout);
 
@@ -131,15 +137,20 @@ class PestService {
       }
 
       final length = await file.length();
-      if (length > 10 * 1024 * 1024) {
-        throw Exception('Ukuran file terlalu besar (maksimal 10MB).');
-      }
+      SecurityValidators.validateImageFileSize(
+        length,
+        maxBytes: SecurityValidators.defaultMaxImageBytes,
+      );
 
-      final extension = filePath.split('.').last.toLowerCase();
-      const allowedExtensions = ['jpg', 'jpeg', 'png', 'webp'];
-      if (!allowedExtensions.contains(extension)) {
-        throw Exception('Format file tidak didukung. Harap unggah gambar JPG, PNG, atau WEBP.');
-      }
+      final bytes = await file.readAsBytes();
+      final verifiedMime = SecurityValidators.validateImageBytes(
+        bytes,
+        maxBytes: SecurityValidators.defaultMaxImageBytes,
+        allowHeic: false,
+      );
+      final extension = verifiedMime == 'image/png'
+          ? 'png'
+          : (verifiedMime == 'image/webp' ? 'webp' : 'jpg');
       final fileName = '${DateTime.now().millisecondsSinceEpoch}.$extension';
       final userId = _supabase.auth.currentUser?.id;
       if (userId == null) {
@@ -147,7 +158,10 @@ class PestService {
       }
       final path = 'history/$userId/$fileName';
 
-      await _supabase.storage.from('images').upload(path, file);
+      await _supabase.storage
+          .from('images')
+          .upload(path, file)
+          .timeout(_uploadTimeout);
 
       final String publicUrl =
           _supabase.storage.from('images').getPublicUrl(path);

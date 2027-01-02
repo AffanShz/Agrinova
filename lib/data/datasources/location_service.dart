@@ -1,14 +1,25 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:agrinova/core/services/app_logger.dart';
+import 'package:agrinova/core/services/secure_http_client.dart';
 
 class LocationService {
   // Timeout for requests
-  static const Duration _timeout = Duration(seconds: 10);
+  static const Duration defaultTimeout = Duration(seconds: 12);
 
   final http.Client _client;
+  final bool _ownsClient;
+  final Duration _timeout;
 
-  LocationService({http.Client? client}) : _client = client ?? http.Client();
+  LocationService({http.Client? client, Duration? timeout})
+      : _timeout = timeout ?? defaultTimeout,
+        _ownsClient = client == null,
+        _client = client ??
+            SecureHttpClient(
+              connectTimeout: timeout ?? defaultTimeout,
+              requestTimeout: timeout ?? defaultTimeout,
+            );
 
   Future<Map<String, String>> getDetailedLocation(
       double lat, double lon) async {
@@ -47,6 +58,7 @@ class LocationService {
       }
     } catch (e) {
       // Return empty if geocoding fails or timeout
+      AppLogger().warning('LocationService', 'Geocoding request failed', e);
     }
 
     return {
@@ -57,6 +69,12 @@ class LocationService {
       'short': '',
       'full': '',
     };
+  }
+
+  void dispose() {
+    if (_ownsClient) {
+      _client.close();
+    }
   }
 
   String _buildFullAddress(Map<String, dynamic> address) {
