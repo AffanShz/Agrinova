@@ -4,7 +4,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:agrinova/core/services/notification_scheduler.dart';
 import 'package:agrinova/data/datasources/planting_schedule_service.dart';
+import 'package:agrinova/data/models/notification_settings.dart';
 import 'package:agrinova/data/repositories/calendar_repository.dart';
 import 'package:agrinova/features/calendar/bloc/calendar_bloc.dart';
 
@@ -1284,7 +1286,440 @@ void main() {
       expect(scheduleBox.get(10), isNotNull);
       expect(scheduleBox.get(10)['sync_state'], 'pending_upsert');
     });
+
+    test(
+        'Round 2 Fix 1: Logout + re-login while fetchPage hangs pulls new session schedules & reminders before and after stale Completer resolves',
+        () async {
+      String? currentUser = 'user-A';
+      final fixedNow = DateTime(2026, 10, 1, 8, 0);
+      final futureScheduleUtc = DateTime.utc(2026, 10, 20, 2, 0);
+
+      final pendingNotifications = <PendingNotificationInfo>[];
+      final scheduler = NotificationScheduler.forTesting(
+        settingsProvider: () => const NotificationSettings(
+          reminder1DayBefore: true,
+          reminder1HourBefore: true,
+          reminderAtTime: true,
+        ),
+        getPendingNotifications: () async =>
+            List<PendingNotificationInfo>.from(pendingNotifications),
+        scheduleNotification: ({
+          required int id,
+          required String title,
+          required String body,
+          required DateTime scheduledDate,
+        }) async {
+          pendingNotifications.removeWhere((n) => n.id == id);
+          pendingNotifications.add(
+            PendingNotificationInfo(
+              id: id,
+              title: title,
+              body: body,
+              payload: 'calendar',
+            ),
+          );
+        },
+        cancelNotification: (id) async {
+          pendingNotifications.removeWhere((n) => n.id == id);
+        },
+        nowProvider: () => fixedNow,
+      );
+
+      final service = buildService(
+        userIdProvider: () => currentUser,
+        isOfflineProvider: () => false,
+      );
+      final repo = CalendarRepository(
+        scheduleService: service,
+        notificationScheduler: scheduler,
+      );
+
+      // Seed initial server row that the stale sync would try to pull
+      remote.rows.add({
+        'id': 701,
+        'user_id': 'user-A',
+        'plant_name': 'Padi Sesi Lama',
+        'planting_date': '2026-10-20',
+        'scheduled_at': futureScheduleUtc.toIso8601String(),
+        'notes': null,
+        'client_id': 'cid-stale-701',
+        'updated_at': '2026-10-01T00:00:00.000Z',
+      });
+
+      final staleFetchStarted = Completer<void>();
+      final staleFetchCompleter = Completer<void>();
+      remote.onFetchPageDelay = () async {
+        if (!staleFetchStarted.isCompleted) {
+          staleFetchStarted.complete();
+          await staleFetchCompleter.future;
+        }
+      };
+
+      // Start sync in session 1 and wait until fetchPage hangs
+      final staleSyncFuture = repo.syncPendingSchedules();
+      await staleFetchStarted.future;
+
+      // Logout (invalidates active sync & clears local schedules/reminders)
+      await repo.clearSchedulesForLogout(userId: 'user-A');
+      currentUser = null;
+      expect(pendingNotifications, isEmpty);
+
+      // Server state for new session
+      remote.rows
+        ..clear()
+        ..add({
+          'id': 702,
+          'user_id': 'user-A',
+          'plant_name': 'Jagung Sesi Baru',
+          'planting_date': '2026-10-20',
+          'scheduled_at': futureScheduleUtc.toIso8601String(),
+          'notes': null,
+          'client_id': 'cid-new-702',
+          'updated_at': '2026-10-02T00:00:00.000Z',
+        });
+
+      // Re-login and sync BEFORE stale Completer resolves
+      currentUser = 'user-A';
+      await repo.syncPendingSchedules();
+
+      // Verify BEFORE stale Completer resolves
+      final beforeSchedules = await repo.fetchSchedules();
+      expect(beforeSchedules.length, 1);
+      expect(beforeSchedules.first['nama_tanaman'], 'Jagung Sesi Baru');
+      expect(beforeSchedules.first['cloud_id'], 702);
+      final localId = beforeSchedules.first['id'] as int;
+      final expectedReminderIds = [
+        100000 + localId * 10 + 0,
+        100000 + localId * 10 + 1,
+        100000 + localId * 10 + 2,
+      ];
+      expect(
+        pendingNotifications.map((n) => n.id).toList(),
+        containsAll(expectedReminderIds),
+      );
+      expect(service.isUsingLegacySchema, isFalse);
+      final fetchCallsBeforeStaleResolve = remote.fetchPageCalls;
+      expect(fetchCallsBeforeStaleResolve, 2);
+
+      // Now let the stale fetchPage complete
+      staleFetchCompleter.complete();
+      await staleSyncFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      // Verify AFTER stale Completer resolves: no corruption, no duplicate, no extra rerun
+      final afterSchedules = await repo.fetchSchedules();
+      expect(afterSchedules.length, 1);
+      expect(afterSchedules.first['nama_tanaman'], 'Jagung Sesi Baru');
+      expect(afterSchedules.first['cloud_id'], 702);
+      expect(
+        pendingNotifications.map((n) => n.id).toList(),
+        containsAll(expectedReminderIds),
+      );
+      expect(pendingNotifications.length, 3);
+      expect(service.isUsingLegacySchema, isFalse);
+      expect(remote.fetchPageCalls, fetchCallsBeforeStaleResolve);
+    });
+
+    test(
+        'Round 2 Fix 1b: Stale loop encountering legacy schema error after invalidation does NOT mutate _useLegacySchemaForSession',
+        () async {
+      final service = buildService(isOfflineProvider: () => false);
+      await service.addSchedule(
+        namaTanaman: 'Padi Stale Legacy',
+        tanggalTanam: DateTime.utc(2026, 10, 20, 1, 0),
+      );
+
+      final upsertStarted = Completer<void>();
+      final upsertRelease = Completer<void>();
+      remote.legacySchemaErrorCode = 'PGRST204';
+      remote.onUpsertDelay = () async {
+        if (!upsertStarted.isCompleted) {
+          upsertStarted.complete();
+          await upsertRelease.future;
+        }
+      };
+
+      final staleSync = service.syncPendingSchedules();
+      await upsertStarted.future;
+
+      // Invalidate active sync while upsertModern is in flight
+      service.invalidateActiveSync();
+
+      // Release stale upsert which will throw PGRST204
+      upsertRelease.complete();
+      await staleSync;
+
+      // Stale loop must NOT have mutated _useLegacySchemaForSession or called insertLegacy
+      expect(service.isUsingLegacySchema, isFalse);
+      expect(remote.insertLegacyCalls, 0);
+    });
+
+    test(
+        'Round 2 Fix 2: Account switch without manual logout while fetchPage hangs pulls user B schedules & reminders before and after user A Completer resolves',
+        () async {
+      String? currentUser = 'user-A';
+      final fixedNow = DateTime(2026, 10, 1, 8, 0);
+      final futureScheduleUtc = DateTime.utc(2026, 10, 22, 2, 0);
+
+      final pendingNotifications = <PendingNotificationInfo>[];
+      final scheduler = NotificationScheduler.forTesting(
+        settingsProvider: () => const NotificationSettings(
+          reminder1DayBefore: true,
+          reminder1HourBefore: true,
+          reminderAtTime: true,
+        ),
+        getPendingNotifications: () async =>
+            List<PendingNotificationInfo>.from(pendingNotifications),
+        scheduleNotification: ({
+          required int id,
+          required String title,
+          required String body,
+          required DateTime scheduledDate,
+        }) async {
+          pendingNotifications.removeWhere((n) => n.id == id);
+          pendingNotifications.add(
+            PendingNotificationInfo(
+              id: id,
+              title: title,
+              body: body,
+              payload: 'calendar',
+            ),
+          );
+        },
+        cancelNotification: (id) async {
+          pendingNotifications.removeWhere((n) => n.id == id);
+        },
+        nowProvider: () => fixedNow,
+      );
+
+      final service = buildService(
+        userIdProvider: () => currentUser,
+        isOfflineProvider: () => false,
+      );
+      final repo = CalendarRepository(
+        scheduleService: service,
+        notificationScheduler: scheduler,
+      );
+
+      remote.rows.addAll([
+        {
+          'id': 801,
+          'user_id': 'user-A',
+          'plant_name': 'Padi User A',
+          'planting_date': '2026-10-22',
+          'scheduled_at': futureScheduleUtc.toIso8601String(),
+          'notes': null,
+          'client_id': 'cid-user-a-801',
+          'updated_at': '2026-10-01T00:00:00.000Z',
+        },
+        {
+          'id': 802,
+          'user_id': 'user-B',
+          'plant_name': 'Cabai User B',
+          'planting_date': '2026-10-22',
+          'scheduled_at': futureScheduleUtc.toIso8601String(),
+          'notes': null,
+          'client_id': 'cid-user-b-802',
+          'updated_at': '2026-10-02T00:00:00.000Z',
+        },
+      ]);
+
+      final userAFetchStarted = Completer<void>();
+      final userAFetchCompleter = Completer<void>();
+      remote.onFetchPageDelay = () async {
+        if (!userAFetchStarted.isCompleted) {
+          userAFetchStarted.complete();
+          await userAFetchCompleter.future;
+        }
+      };
+
+      // User A starts sync and hangs in fetchPage
+      final userASyncFuture = repo.syncPendingSchedules();
+      await userAFetchStarted.future;
+
+      // Switch directly to user B WITHOUT manual logout / invalidateActiveSync
+      currentUser = 'user-B';
+
+      // Trigger sync for user B BEFORE user A's Completer completes
+      await repo.syncPendingSchedules();
+
+      // Verify BEFORE user A's Completer resolves
+      final userBSchedulesBefore = await repo.fetchSchedules();
+      expect(userBSchedulesBefore.length, 1);
+      expect(userBSchedulesBefore.first['nama_tanaman'], 'Cabai User B');
+      expect(userBSchedulesBefore.first['owner_user_id'], 'user-B');
+      expect(userBSchedulesBefore.first['cloud_id'], 802);
+      final userBLocalId = userBSchedulesBefore.first['id'] as int;
+      final expectedUserBReminderIds = [
+        100000 + userBLocalId * 10 + 0,
+        100000 + userBLocalId * 10 + 1,
+        100000 + userBLocalId * 10 + 2,
+      ];
+      expect(
+        pendingNotifications.map((n) => n.id).toList(),
+        containsAll(expectedUserBReminderIds),
+      );
+      expect(pendingNotifications.length, 3);
+
+      // Now let user A's stale Completer resolve
+      userAFetchCompleter.complete();
+      await userASyncFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      // Verify AFTER user A's Completer resolves:
+      // 1. User B's schedules & reminders remain intact
+      final userBSchedulesAfter = await repo.fetchSchedules();
+      expect(userBSchedulesAfter.length, 1);
+      expect(userBSchedulesAfter.first['nama_tanaman'], 'Cabai User B');
+      expect(userBSchedulesAfter.first['owner_user_id'], 'user-B');
+      expect(
+        pendingNotifications.map((n) => n.id).toList(),
+        containsAll(expectedUserBReminderIds),
+      );
+      expect(pendingNotifications.length, 3);
+
+      // 2. Stale user A pull did NOT write any user-A rows into Hive
+      final allHiveMaps = scheduleBox.values.whereType<Map>().toList();
+      expect(allHiveMaps.length, 1);
+      expect(allHiveMaps.first['owner_user_id'], 'user-B');
+      expect(
+        allHiveMaps.any((m) => m['nama_tanaman'] == 'Padi User A'),
+        isFalse,
+      );
+    });
+
+    test(
+        'Round 2 Minor Fix 1: Entry flipping to pending_delete before upsert push triggers rerun so delete is pushed',
+        () async {
+      bool offline = true;
+      final service = buildService(isOfflineProvider: () => offline);
+
+      // Entry #1: new unsynced schedule (pending_upsert, cloud_id == null)
+      final id1 = await service.addSchedule(
+        namaTanaman: 'Jadwal Upsert 1',
+        tanggalTanam: DateTime.utc(2026, 10, 20, 1, 0),
+      );
+
+      // Entry #2: existing synced schedule edited offline (pending_upsert, cloud_id == 960)
+      await scheduleBox.put(60, {
+        'nama_tanaman': 'Jadwal Upsert 2 Edited',
+        'tanggal_tanam': '2026-10-21T01:00:00.000Z',
+        'client_id': 'cid-960',
+        'owner_user_id': 'user-A',
+        'cloud_id': 960,
+        'sync_state': 'pending_upsert',
+        'is_synced': false,
+        'updated_at': '2026-10-05T00:00:00.000Z',
+        'deleted_at': null,
+        'local_rev': 2,
+        'push_attempted': true,
+      });
+      remote.rows.add({
+        'id': 960,
+        'user_id': 'user-A',
+        'plant_name': 'Jadwal Upsert 2 Server',
+        'planting_date': '2026-10-21',
+        'scheduled_at': '2026-10-21T01:00:00.000Z',
+        'notes': null,
+        'client_id': 'cid-960',
+        'updated_at': '2026-10-01T00:00:00.000Z',
+      });
+
+      // While Entry #1 is being pushed, user deletes Entry #2 -> flips to pending_delete tombstone
+      bool deletedSecond = false;
+      remote.onUpsertDelay = () async {
+        if (!deletedSecond) {
+          deletedSecond = true;
+          await service.deleteSchedule(60);
+          expect(scheduleBox.get(60)['sync_state'], 'pending_delete');
+        }
+      };
+
+      offline = false;
+      await service.syncPendingSchedules();
+
+      // Entry #1 was pushed; Entry #2 was NOT updated, and rerun pushed its delete to server!
+      expect(remote.upsertCalls, 1);
+      expect(remote.updateCalls, 0);
+      expect(remote.deleteByCloudIdCalls, 1);
+      expect(remote.rows.any((r) => r['id'] == 960), isFalse);
+      expect(scheduleBox.get(id1)['sync_state'], 'synced');
+      expect(scheduleBox.get(60), isNull);
+    });
+
+    test(
+        'Round 2 Minor Fix 2: Background sync errors in CalendarRepository are caught without unhandled async exceptions',
+        () async {
+      final errors = <Object>[];
+      await runZonedGuarded(() async {
+        final throwingService = _ThrowingSyncPlantingScheduleService();
+        final repo = CalendarRepository(scheduleService: throwingService);
+
+        final id = await repo.addSchedule(
+          namaTanaman: 'Padi Test Error',
+          tanggalTanam: DateTime.utc(2026, 10, 20, 1, 0),
+        );
+        await repo.updateSchedule(
+          id: id,
+          namaTanaman: 'Padi Test Error Updated',
+          tanggalTanam: DateTime.utc(2026, 10, 21, 1, 0),
+        );
+        await repo.deleteSchedule(id);
+
+        // Flush microtasks/event queue to allow unawaited futures to settle
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(throwingService.syncAttempts, 3);
+      }, (error, stack) {
+        errors.add(error);
+      });
+
+      expect(errors, isEmpty);
+    });
   });
+}
+
+class _ThrowingSyncPlantingScheduleService implements PlantingScheduleService {
+  int syncAttempts = 0;
+
+  @override
+  bool get isOnline => true;
+
+  @override
+  int get syncEpoch => 0;
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchSchedules() async => const [];
+
+  @override
+  List<int> getKnownScheduleIds({String? userId}) => const [];
+
+  @override
+  Future<int> addSchedule({
+    required String namaTanaman,
+    required DateTime tanggalTanam,
+    String? catatan,
+  }) async =>
+      1;
+
+  @override
+  Future<void> updateSchedule({
+    required int id,
+    required String namaTanaman,
+    required DateTime tanggalTanam,
+    String? catatan,
+  }) async {}
+
+  @override
+  Future<void> deleteSchedule(int id) async {}
+
+  @override
+  Future<int> syncPendingSchedules() async {
+    syncAttempts++;
+    throw StateError('Simulated background sync failure');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 /// Thin Box wrapper to inject deterministic mid-pull mutations in tests.

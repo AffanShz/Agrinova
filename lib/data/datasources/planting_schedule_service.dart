@@ -236,6 +236,7 @@ class PlantingScheduleService {
 
   /// Single-flight sync coordination & cancellation epoch.
   Future<int>? _inFlightSync;
+  String? _inFlightSyncUserId;
   bool _needsRerun = false;
   int _syncEpoch = 0;
 
@@ -247,6 +248,20 @@ class PlantingScheduleService {
   void invalidateActiveSync() {
     _syncEpoch++;
     _needsRerun = false;
+    _inFlightSync = null;
+    _inFlightSyncUserId = null;
+  }
+
+  void _markNeedsRerun(int syncEpoch) {
+    if (_syncEpoch == syncEpoch) {
+      _needsRerun = true;
+    }
+  }
+
+  void _enableLegacySchemaForSession(int syncEpoch) {
+    if (_syncEpoch == syncEpoch) {
+      _useLegacySchemaForSession = true;
+    }
   }
 
   PlantingScheduleService({
@@ -855,22 +870,29 @@ class PlantingScheduleService {
   /// Sinkronisasi single-flight: push deletes -> push upserts -> paginated pull.
   /// Pemanggil bersamaan menunggu run aktif dan memicu rerun jika perlu.
   Future<int> syncPendingSchedules() {
+    final currentUserId = activeUserId;
     if (_inFlightSync != null) {
-      _needsRerun = true;
-      return _inFlightSync!;
+      if (_inFlightSyncUserId != currentUserId) {
+        invalidateActiveSync();
+      } else {
+        _needsRerun = true;
+        return _inFlightSync!;
+      }
     }
 
-    final future = _runSyncLoop();
+    final capturedEpoch = _syncEpoch;
+    final future = _runSyncLoop(capturedEpoch, currentUserId);
     _inFlightSync = future;
+    _inFlightSyncUserId = currentUserId;
     return future.whenComplete(() {
       if (identical(_inFlightSync, future)) {
         _inFlightSync = null;
+        _inFlightSyncUserId = null;
       }
     });
   }
 
-  Future<int> _runSyncLoop() async {
-    final capturedEpoch = _syncEpoch;
+  Future<int> _runSyncLoop(int capturedEpoch, String? initialUserId) async {
     int totalProcessed = 0;
     bool anyChange = false;
 
@@ -890,7 +912,11 @@ class PlantingScheduleService {
         }
       } while (_needsRerun && isOnline && _syncEpoch == capturedEpoch);
     } finally {
-      if (_syncEpoch == capturedEpoch && (anyChange || totalProcessed > 0)) {
+      final sameUser =
+          initialUserId == null || _isSameActiveUser(initialUserId);
+      if (_syncEpoch == capturedEpoch &&
+          sameUser &&
+          (anyChange || totalProcessed > 0)) {
         _notifyChanged();
       }
     }
@@ -957,14 +983,32 @@ class PlantingScheduleService {
               );
             } catch (e) {
               if (_isLegacySchemaError(e)) {
-                _useLegacySchemaForSession = true;
-                await _deleteLegacyFallback(remote, syncUserId, map, key);
+                if (!_isSyncStillValid(syncUserId, syncEpoch)) {
+                  return _SyncPassResult(
+                    processedCount: processed,
+                    mutatedLocal: mutatedLocal,
+                  );
+                }
+                _enableLegacySchemaForSession(syncEpoch);
+                await _deleteLegacyFallback(
+                  remote,
+                  syncUserId,
+                  map,
+                  key,
+                  syncEpoch,
+                );
               } else {
                 rethrow;
               }
             }
           } else {
-            await _deleteLegacyFallback(remote, syncUserId, map, key);
+            await _deleteLegacyFallback(
+              remote,
+              syncUserId,
+              map,
+              key,
+              syncEpoch,
+            );
           }
         }
 
@@ -987,7 +1031,7 @@ class PlantingScheduleService {
             mutatedLocal = true;
             processed++;
           } else {
-            _needsRerun = true;
+            _markNeedsRerun(syncEpoch);
           }
         }
       } catch (e) {
@@ -1036,7 +1080,13 @@ class PlantingScheduleService {
       if (freshRaw is! Map) continue;
       final map = Map<String, dynamic>.from(freshRaw);
       if (map['owner_user_id']?.toString() != syncUserId) continue;
-      if (map['sync_state']?.toString() != syncStatePendingUpsert) continue;
+      final freshState = map['sync_state']?.toString();
+      if (freshState != syncStatePendingUpsert) {
+        if (freshState == syncStatePendingDelete) {
+          _markNeedsRerun(syncEpoch);
+        }
+        continue;
+      }
 
       final snapshotRev = _asInt(map['local_rev']) ?? 1;
       final cloudId = _asInt(map['cloud_id']);
@@ -1089,6 +1139,7 @@ class PlantingScheduleService {
           final returnedRow = await _pushInsertWithFallback(
             remote: remote,
             syncUserId: syncUserId,
+            syncEpoch: syncEpoch,
             localKey: key,
             wasPushAttemptedBefore: wasPushAttemptedBefore,
             clientId: clientId,
@@ -1123,7 +1174,7 @@ class PlantingScheduleService {
                 await _box.put(key, current);
                 mutatedLocal = true;
               }
-              _needsRerun = true;
+              _markNeedsRerun(syncEpoch);
             } else {
               current['cloud_id'] = returnedCloudId;
               current['sync_state'] = syncStateSynced;
@@ -1247,7 +1298,9 @@ class PlantingScheduleService {
     String syncUserId,
     Map<String, dynamic> map,
     int localKey,
+    int syncEpoch,
   ) async {
+    if (!_isSyncStillValid(syncUserId, syncEpoch)) return;
     final namaTanaman = map['nama_tanaman']?.toString() ?? 'Tanpa Nama';
     final localDate = _formatLocalDateOnly(_parseDateToUtc(map['tanggal_tanam']));
     final catatan = map['catatan']?.toString();
@@ -1260,6 +1313,7 @@ class PlantingScheduleService {
       plantingDate: localDate,
       notes: catatan,
     );
+    if (!_isSyncStillValid(syncUserId, syncEpoch)) return;
     final matchedCloudId = _asInt(match?['id']);
     if (matchedCloudId != null) {
       await remote.deleteByCloudId(userId: syncUserId, cloudId: matchedCloudId);
@@ -1298,7 +1352,7 @@ class PlantingScheduleService {
         await _box.delete(key);
         return const _UpdateOutcome(mutatedLocal: true, processed: true);
       }
-      _needsRerun = true;
+      _markNeedsRerun(syncEpoch);
       return const _UpdateOutcome();
     }
 
@@ -1317,7 +1371,7 @@ class PlantingScheduleService {
         await _box.put(key, merged);
         return const _UpdateOutcome(mutatedLocal: true, processed: true);
       }
-      _needsRerun = true;
+      _markNeedsRerun(syncEpoch);
       return const _UpdateOutcome();
     }
 
@@ -1340,7 +1394,10 @@ class PlantingScheduleService {
         );
       } catch (e) {
         if (_isLegacySchemaError(e)) {
-          _useLegacySchemaForSession = true;
+          if (!_isSyncStillValid(syncUserId, syncEpoch)) {
+            return const _UpdateOutcome();
+          }
+          _enableLegacySchemaForSession(syncEpoch);
           updatedServerRow = await remote.updateByCloudId(
             userId: syncUserId,
             cloudId: cloudId,
@@ -1382,7 +1439,7 @@ class PlantingScheduleService {
       }
       final currentRev = _asInt(current['local_rev']) ?? 1;
       if (currentRev != snapshotRev) {
-        _needsRerun = true;
+        _markNeedsRerun(syncEpoch);
         return const _UpdateOutcome();
       }
       current['sync_state'] = syncStateSynced;
@@ -1402,6 +1459,7 @@ class PlantingScheduleService {
   Future<Map<String, dynamic>> _pushInsertWithFallback({
     required PlantingScheduleRemoteDataSource remote,
     required String syncUserId,
+    required int syncEpoch,
     required int localKey,
     required bool wasPushAttemptedBefore,
     required String clientId,
@@ -1425,11 +1483,18 @@ class PlantingScheduleService {
         );
       } catch (e) {
         if (_isLegacySchemaError(e)) {
-          _useLegacySchemaForSession = true;
+          if (!_isSyncStillValid(syncUserId, syncEpoch)) {
+            return const <String, dynamic>{};
+          }
+          _enableLegacySchemaForSession(syncEpoch);
         } else {
           rethrow;
         }
       }
+    }
+
+    if (!_isSyncStillValid(syncUserId, syncEpoch)) {
+      return const <String, dynamic>{};
     }
 
     // Mode legacy: hanya cari kandidat yang belum terikat saat retry (push_attempted sudah true sebelumnya)
@@ -1444,6 +1509,9 @@ class PlantingScheduleService {
         plantingDate: localDate,
         notes: catatan,
       );
+      if (!_isSyncStillValid(syncUserId, syncEpoch)) {
+        return const <String, dynamic>{};
+      }
       if (existingMatch != null) {
         return existingMatch;
       }
@@ -1590,7 +1658,7 @@ class PlantingScheduleService {
         if (!_isSyncStillValid(syncUserId, syncEpoch)) return mutated;
         final freshRaw = _box.get(match.key);
         if (freshRaw is! Map) {
-          _needsRerun = true;
+          _markNeedsRerun(syncEpoch);
           continue;
         }
         final fresh = Map<String, dynamic>.from(freshRaw);
@@ -1600,7 +1668,7 @@ class PlantingScheduleService {
         if (freshOwner != syncUserId ||
             freshRev != snapshotRev ||
             freshState != syncStateSynced) {
-          _needsRerun = true;
+          _markNeedsRerun(syncEpoch);
           continue;
         }
 
@@ -1634,7 +1702,7 @@ class PlantingScheduleService {
       // Baca ulang tepat sebelum delete agar perubahan user di tengah pull tidak terhapus
       final freshRaw = _box.get(key);
       if (freshRaw is! Map) {
-        _needsRerun = true;
+        _markNeedsRerun(syncEpoch);
         continue;
       }
       final fresh = Map<String, dynamic>.from(freshRaw);
@@ -1644,7 +1712,7 @@ class PlantingScheduleService {
       if (freshOwner != syncUserId ||
           freshRev != snapshotRev ||
           freshState != syncStateSynced) {
-        _needsRerun = true;
+        _markNeedsRerun(syncEpoch);
         continue;
       }
 

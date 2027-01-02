@@ -49,6 +49,19 @@ class CalendarRepository {
     }
   }
 
+  void _triggerBackgroundSyncIfOnline() {
+    if (!_isServiceOnline()) return;
+    unawaited(
+      syncPendingSchedules().catchError((Object e) {
+        AppLogger().debug(
+          'Agrinova',
+          'CalendarRepository: Background sync error - $e',
+        );
+        return 0;
+      }),
+    );
+  }
+
   /// Fetch semua jadwal tanam aktif (offline-first dari Hive)
   Future<List<Map<String, dynamic>>> fetchSchedules() async {
     try {
@@ -78,9 +91,7 @@ class CalendarRepository {
       AppLogger()
           .debug('Agrinova', 'CalendarRepository: Added schedule with ID $id');
       await reconcileNotifications();
-      if (_isServiceOnline()) {
-        unawaited(syncPendingSchedules());
-      }
+      _triggerBackgroundSyncIfOnline();
       return id;
     } catch (e) {
       AppLogger()
@@ -106,9 +117,7 @@ class CalendarRepository {
       AppLogger()
           .debug('Agrinova', 'CalendarRepository: Updated schedule $id');
       await reconcileNotifications(extraKnownIds: [id]);
-      if (_isServiceOnline()) {
-        unawaited(syncPendingSchedules());
-      }
+      _triggerBackgroundSyncIfOnline();
     } catch (e) {
       AppLogger()
           .debug('Agrinova', 'CalendarRepository: Error updating schedule - $e');
@@ -123,9 +132,7 @@ class CalendarRepository {
       AppLogger()
           .debug('Agrinova', 'CalendarRepository: Deleted schedule $id');
       await reconcileNotifications(extraKnownIds: [id]);
-      if (_isServiceOnline()) {
-        unawaited(syncPendingSchedules());
-      }
+      _triggerBackgroundSyncIfOnline();
     } catch (e) {
       AppLogger()
           .debug('Agrinova', 'CalendarRepository: Error deleting schedule - $e');
@@ -135,12 +142,13 @@ class CalendarRepository {
 
   /// Sinkronkan jadwal offline yang tertunda lalu rekonsiliasi pengingat
   Future<int> syncPendingSchedules() async {
-    final epochBefore = _readSyncEpoch();
-    final synced = await _scheduleService.syncPendingSchedules();
-    if (epochBefore != null && _readSyncEpoch() != epochBefore) {
+    final syncFuture = _scheduleService.syncPendingSchedules();
+    final epochForThisSync = _readSyncEpoch();
+    final synced = await syncFuture;
+    if (epochForThisSync != null && _readSyncEpoch() != epochForThisSync) {
       return synced;
     }
-    await reconcileNotifications(expectedSyncEpoch: epochBefore);
+    await reconcileNotifications(expectedSyncEpoch: epochForThisSync);
     return synced;
   }
 
