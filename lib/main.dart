@@ -191,6 +191,7 @@ class MainApp extends StatelessWidget {
           BlocProvider<AppBloc>(
             create: (context) => AppBloc(
               cacheService: cacheService,
+              calendarRepository: context.read<CalendarRepository>(),
             )..add(AppStarted()),
           ),
         ],

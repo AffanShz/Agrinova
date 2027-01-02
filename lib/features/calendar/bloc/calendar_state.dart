@@ -34,12 +34,12 @@ class CalendarLoaded extends CalendarState {
   @override
   List<Object?> get props => [schedules, selectedDate, focusedDate];
 
-  /// Get events untuk tanggal tertentu
+  /// Get events untuk tanggal tertentu (konversi UTC ke waktu lokal)
   List<Map<String, dynamic>> getEventsForDay(DateTime day) {
     return schedules.where((schedule) {
       final raw = schedule['tanggal_tanam'];
       if (raw == null) return false;
-      final scheduleDate = DateTime.tryParse(raw.toString());
+      final scheduleDate = DateTime.tryParse(raw.toString())?.toLocal();
       if (scheduleDate == null) return false;
       return scheduleDate.year == day.year &&
           scheduleDate.month == day.month &&

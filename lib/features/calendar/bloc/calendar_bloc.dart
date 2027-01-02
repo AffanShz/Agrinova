@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -10,18 +12,46 @@ part 'calendar_state.dart';
 /// BLoC untuk mengelola state halaman Kalender Tanam
 class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
   final CalendarRepository _calendarRepository;
+  StreamSubscription<void>? _schedulesChangedSub;
+  DateTime? _lastSelectedDate;
+  DateTime? _lastFocusedDate;
 
   CalendarBloc({
     required CalendarRepository calendarRepository,
   })  : _calendarRepository = calendarRepository,
         super(CalendarInitial()) {
     on<LoadSchedules>(_onLoadSchedules);
+    on<RefreshSchedules>(_onRefreshSchedules);
     on<AddSchedule>(_onAddSchedule);
     on<UpdateSchedule>(_onUpdateSchedule);
     on<DeleteSchedule>(_onDeleteSchedule);
 
     on<SelectDate>(_onSelectDate);
     on<PageChanged>(_onPageChanged);
+
+    _schedulesChangedSub = _calendarRepository.onSchedulesChanged.listen((_) {
+      if (!isClosed) {
+        add(RefreshSchedules());
+      }
+    });
+  }
+
+  DateTime _resolveSelectedDate(CalendarState currentState) {
+    if (currentState is CalendarLoaded) return currentState.selectedDate;
+    if (currentState is CalendarScheduleAdded) return currentState.selectedDate;
+    if (currentState is CalendarScheduleUpdated) {
+      return currentState.selectedDate;
+    }
+    return _lastSelectedDate ?? DateTime.now();
+  }
+
+  DateTime _resolveFocusedDate(CalendarState currentState) {
+    if (currentState is CalendarLoaded) return currentState.focusedDate;
+    if (currentState is CalendarScheduleAdded) return currentState.focusedDate;
+    if (currentState is CalendarScheduleUpdated) {
+      return currentState.focusedDate;
+    }
+    return _lastFocusedDate ?? DateTime.now();
   }
 
   /// Handle load schedules
@@ -34,15 +64,42 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
     try {
       final schedules = await _calendarRepository.fetchSchedules();
       final now = DateTime.now();
+      final selectedDate = _lastSelectedDate ?? now;
+      final focusedDate = _lastFocusedDate ?? now;
+      _lastSelectedDate = selectedDate;
+      _lastFocusedDate = focusedDate;
 
       emit(CalendarLoaded(
         schedules: schedules,
-        selectedDate: now,
-        focusedDate: now,
+        selectedDate: selectedDate,
+        focusedDate: focusedDate,
       ));
     } catch (e) {
       AppLogger().debug('Agrinova', 'CalendarBloc Error: $e');
       emit(CalendarError(message: e.toString()));
+    }
+  }
+
+  /// Handle silent refresh setelah sinkronisasi selesai
+  Future<void> _onRefreshSchedules(
+    RefreshSchedules event,
+    Emitter<CalendarState> emit,
+  ) async {
+    try {
+      final schedules = await _calendarRepository.fetchSchedules();
+      final currentState = state;
+      final selectedDate = _resolveSelectedDate(currentState);
+      final focusedDate = _resolveFocusedDate(currentState);
+      _lastSelectedDate = selectedDate;
+      _lastFocusedDate = focusedDate;
+
+      emit(CalendarLoaded(
+        schedules: schedules,
+        selectedDate: selectedDate,
+        focusedDate: focusedDate,
+      ));
+    } catch (e) {
+      AppLogger().debug('Agrinova', 'CalendarBloc Refresh Error: $e');
     }
   }
 
@@ -63,12 +120,10 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
       final schedules = await _calendarRepository.fetchSchedules();
 
       final currentState = state;
-      final selectedDate = currentState is CalendarLoaded
-          ? currentState.selectedDate
-          : DateTime.now();
-      final focusedDate = currentState is CalendarLoaded
-          ? currentState.focusedDate
-          : DateTime.now();
+      final selectedDate = _resolveSelectedDate(currentState);
+      final focusedDate = _resolveFocusedDate(currentState);
+      _lastSelectedDate = selectedDate;
+      _lastFocusedDate = focusedDate;
 
       // Emit CalendarScheduleAdded first for notification scheduling
       emit(CalendarScheduleAdded(
@@ -111,12 +166,10 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
       final schedules = await _calendarRepository.fetchSchedules();
 
       final currentState = state;
-      final selectedDate = currentState is CalendarLoaded
-          ? currentState.selectedDate
-          : DateTime.now();
-      final focusedDate = currentState is CalendarLoaded
-          ? currentState.focusedDate
-          : DateTime.now();
+      final selectedDate = _resolveSelectedDate(currentState);
+      final focusedDate = _resolveFocusedDate(currentState);
+      _lastSelectedDate = selectedDate;
+      _lastFocusedDate = focusedDate;
 
       // Emit CalendarScheduleUpdated first for notification rescheduling
       emit(CalendarScheduleUpdated(
@@ -153,9 +206,16 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
       final schedules = await _calendarRepository.fetchSchedules();
 
       final currentState = state;
-      if (currentState is CalendarLoaded) {
-        emit(currentState.copyWith(schedules: schedules));
-      }
+      final selectedDate = _resolveSelectedDate(currentState);
+      final focusedDate = _resolveFocusedDate(currentState);
+      _lastSelectedDate = selectedDate;
+      _lastFocusedDate = focusedDate;
+
+      emit(CalendarLoaded(
+        schedules: schedules,
+        selectedDate: selectedDate,
+        focusedDate: focusedDate,
+      ));
     } catch (e) {
       AppLogger().debug('Agrinova', 'CalendarBloc Delete Error: $e');
       emit(CalendarError(message: 'Gagal menghapus jadwal: $e'));
@@ -167,6 +227,8 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
     SelectDate event,
     Emitter<CalendarState> emit,
   ) {
+    _lastSelectedDate = event.date;
+    _lastFocusedDate = event.date;
     final currentState = state;
     if (currentState is CalendarLoaded) {
       emit(currentState.copyWith(
@@ -181,11 +243,18 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
     PageChanged event,
     Emitter<CalendarState> emit,
   ) {
+    _lastFocusedDate = event.focusedDay;
     final currentState = state;
     if (currentState is CalendarLoaded) {
       emit(currentState.copyWith(
         focusedDate: event.focusedDay,
       ));
     }
+  }
+
+  @override
+  Future<void> close() {
+    _schedulesChangedSub?.cancel();
+    return super.close();
   }
 }
