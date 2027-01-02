@@ -36,7 +36,8 @@ class ChatbotScreen extends StatelessWidget {
         lower.startsWith('format gambar') ||
         lower.startsWith('format file') ||
         lower.startsWith('file gambar') ||
-        lower.startsWith('gagal membaca file gambar')) {
+        lower.startsWith('gagal membaca file gambar') ||
+        lower.startsWith('koneksi terputus saat menerima jawaban')) {
       return raw;
     }
     if (lower.contains('api key') ||

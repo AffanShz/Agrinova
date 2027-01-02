@@ -50,38 +50,13 @@ Uint8List _heicBytes([String brand = 'heic', int extraBytes = 16]) {
   return data;
 }
 
-sb.Session _fakeSession(String email) {
-  return sb.Session(
-    accessToken: 'fake-access-token',
-    tokenType: 'bearer',
-    user: sb.User(
-      id: 'user-${email.hashCode}',
-      appMetadata: const {},
-      userMetadata: const {},
-      aud: 'authenticated',
-      email: email,
-      createdAt: '2026-01-01T00:00:00Z',
-    ),
-  );
-}
-
 class _FakeAuthRepository extends AuthRepository {
   final Future<sb.AuthResponse> Function(String email, String password)?
       onSignIn;
   final Future<sb.AuthResponse> Function(
       String email, String password, String fullName)? onSignUp;
-  // ignore: close_sinks
-  final StreamController<sb.AuthState> authController =
-      StreamController<sb.AuthState>.broadcast();
-  sb.Session? sessionOverride;
 
   _FakeAuthRepository({this.onSignIn, this.onSignUp});
-
-  @override
-  sb.Session? get currentSession => sessionOverride;
-
-  @override
-  Stream<sb.AuthState> get onAuthStateChange => authController.stream;
 
   @override
   Future<sb.AuthResponse> signIn({
@@ -421,13 +396,12 @@ void main() {
   });
 
   // ─── ISSUE 2: LOGIN ────────────────────────────────────────────────────────
-  group('Issue 2: Login late-session recovery, guards, and error mapping', () {
-    test('timeout maps to Koneksi lambat/terputus and late same-account login transitions to AuthSuccess',
+  group('Issue 2: Login timeout message and duplicate-email mapping', () {
+    test('signIn timeout maps to exact message Koneksi lambat atau terputus. Coba lagi.',
         () async {
       final repo = _FakeAuthRepository(
-        onSignIn: (_, __) => Future.error(TimeoutException('20s timeout')),
+        onSignIn: (_, __) => Future.error(TimeoutException('18s timeout')),
       );
-      addTearDown(repo.authController.close);
 
       var restored = 0;
       final bloc = AuthBloc(
@@ -452,113 +426,16 @@ void main() {
       expect(states[1], isA<AuthFailure>());
       expect(
         (states[1] as AuthFailure).message,
-        contains('Koneksi lambat/terputus'),
+        equals('Koneksi lambat atau terputus. Coba lagi.'),
       );
-
-      // Late login succeeds for the SAME account
-      repo.authController.add(
-        sb.AuthState(
-          sb.AuthChangeEvent.signedIn,
-          _fakeSession('petani@agrinova.id'),
-        ),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-
-      expect(states.last, isA<AuthSuccess>());
-      expect(restored, 1);
-    });
-
-    test('timeout immediately succeeds if currentSession already has matching account',
-        () async {
-      final repo = _FakeAuthRepository(
-        onSignIn: (_, __) => Future.error(TimeoutException('20s timeout')),
-      )..sessionOverride = _fakeSession('petani@agrinova.id');
-      addTearDown(repo.authController.close);
-
-      var restored = 0;
-      final bloc = AuthBloc(
-        authRepository: repo,
-        onRestoreSubscription: () async => restored++,
-        onClearCache: () async {},
-      );
-      addTearDown(bloc.close);
-
-      final states = <AuthState>[];
-      final sub = bloc.stream.listen(states.add);
-      addTearDown(sub.cancel);
-
-      bloc.add(const AuthSignInRequested(
-        email: 'petani@agrinova.id',
-        password: 'secret',
-      ));
-      await Future<void>.delayed(const Duration(milliseconds: 30));
-
-      expect(states.last, isA<AuthSuccess>());
-      expect(restored, 1);
-    });
-
-    test('late login is ignored if user cancelled or switched to different account',
-        () async {
-      final repo = _FakeAuthRepository(
-        onSignIn: (_, __) => Future.error(TimeoutException('20s timeout')),
-      );
-      addTearDown(repo.authController.close);
-
-      var restored = 0;
-      final bloc = AuthBloc(
-        authRepository: repo,
-        onRestoreSubscription: () async => restored++,
-        onClearCache: () async {},
-      );
-      addTearDown(bloc.close);
-
-      final states = <AuthState>[];
-      final sub = bloc.stream.listen(states.add);
-      addTearDown(sub.cancel);
-
-      // Case A: different account signs in late
-      bloc.add(const AuthSignInRequested(
-        email: 'akun1@agrinova.id',
-        password: 'secret',
-      ));
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-
-      repo.authController.add(
-        sb.AuthState(
-          sb.AuthChangeEvent.signedIn,
-          _fakeSession('akun_lain@agrinova.id'),
-        ),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(states.whereType<AuthSuccess>(), isEmpty);
-      expect(restored, 0);
-
-      // Case B: user cancels before late login completes
-      bloc.add(const AuthSignInRequested(
-        email: 'akun1@agrinova.id',
-        password: 'secret',
-      ));
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      bloc.add(const AuthSignInCancelled());
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-
-      repo.authController.add(
-        sb.AuthState(
-          sb.AuthChangeEvent.signedIn,
-          _fakeSession('akun1@agrinova.id'),
-        ),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      expect(states.whereType<AuthSuccess>(), isEmpty);
       expect(restored, 0);
     });
 
-    test('signUp timeout and duplicate email suggest trying to sign in',
+    test('signUp timeout maps to exact message and duplicate email suggests trying to sign in',
         () async {
       final repoTimeout = _FakeAuthRepository(
         onSignUp: (_, __, ___) => Future.error(TimeoutException('timeout')),
       );
-      addTearDown(repoTimeout.authController.close);
 
       final bloc1 = AuthBloc(
         authRepository: repoTimeout,
@@ -568,7 +445,8 @@ void main() {
       addTearDown(bloc1.close);
 
       final states1 = <AuthState>[];
-      bloc1.stream.listen(states1.add);
+      final sub1 = bloc1.stream.listen(states1.add);
+      addTearDown(sub1.cancel);
       bloc1.add(const AuthSignUpRequested(
         email: 'baru@agrinova.id',
         password: 'password123',
@@ -577,15 +455,15 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
       expect(states1.last, isA<AuthFailure>());
-      final timeoutMsg = (states1.last as AuthFailure).message.toLowerCase();
-      expect(timeoutMsg, contains('koneksi lambat/terputus'));
-      expect(timeoutMsg, contains('coba masuk'));
+      expect(
+        (states1.last as AuthFailure).message,
+        equals('Koneksi lambat atau terputus. Coba lagi.'),
+      );
 
       final repoDup = _FakeAuthRepository(
         onSignUp: (_, __, ___) =>
             Future.error(const sb.AuthException('User already registered')),
       );
-      addTearDown(repoDup.authController.close);
 
       final bloc2 = AuthBloc(
         authRepository: repoDup,
@@ -595,7 +473,8 @@ void main() {
       addTearDown(bloc2.close);
 
       final states2 = <AuthState>[];
-      bloc2.stream.listen(states2.add);
+      final sub2 = bloc2.stream.listen(states2.add);
+      addTearDown(sub2.cancel);
       bloc2.add(const AuthSignUpRequested(
         email: 'ada@agrinova.id',
         password: 'password123',
@@ -1148,11 +1027,25 @@ Semoga panen melimpah!
       injectedScanner.dispose();
     });
 
-    test('ChatbotScreen.friendlyErrorMessage preserves Gagal membaca file gambar.',
+    test('ChatbotScreen.friendlyErrorMessage preserves Gagal membaca file gambar. and Koneksi terputus saat menerima jawaban',
         () {
       expect(
         ChatbotScreen.friendlyErrorMessage('Gagal membaca file gambar.'),
         equals('Gagal membaca file gambar.'),
+      );
+      expect(
+        ChatbotScreen.friendlyErrorMessage(
+          'Koneksi terputus saat menerima jawaban',
+        ),
+        equals('Koneksi terputus saat menerima jawaban'),
+      );
+      expect(
+        ChatbotScreen.friendlyErrorMessage(
+          'Koneksi terputus saat menerima jawaban Asisten Tani. Silakan coba lagi.',
+        ),
+        equals(
+          'Koneksi terputus saat menerima jawaban Asisten Tani. Silakan coba lagi.',
+        ),
       );
     });
 

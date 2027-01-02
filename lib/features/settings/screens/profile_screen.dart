@@ -139,6 +139,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             : (verifiedMime == 'image/webp' ? 'webp' : 'jpg');
 
         // Preview from memory only; do not write to disk until user taps Save.
+        if (!mounted) return;
         setState(() {
           _pendingImageBytes = bytes;
           _pendingImageExt = ext;

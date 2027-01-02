@@ -1,15 +1,20 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthRepository {
-  static const Duration _timeout = Duration(seconds: 20);
+  static const Duration defaultTimeout = Duration(seconds: 20);
 
-  SupabaseClient get _client => Supabase.instance.client;
+  final SupabaseClient? _injectedClient;
+  final Duration _timeout;
+
+  AuthRepository({
+    SupabaseClient? client,
+    Duration timeout = defaultTimeout,
+  })  : _injectedClient = client,
+        _timeout = timeout;
+
+  SupabaseClient get _client => _injectedClient ?? Supabase.instance.client;
 
   User? get currentUser => _client.auth.currentUser;
-
-  Session? get currentSession => _client.auth.currentSession;
-
-  Stream<AuthState> get onAuthStateChange => _client.auth.onAuthStateChange;
 
   Future<AuthResponse> signIn({
     required String email,

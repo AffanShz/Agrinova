@@ -12,11 +12,14 @@ class SecurityNetworkException implements Exception {
 }
 
 /// Hardened HTTP client enforcing HTTPS-only transport (including blocking
-/// `https` -> `http` redirects), connect/request timeouts with connection
-/// cancellation/abort on timeout, and bounded response draining.
+/// `https` -> `http` redirects), connect/request/body-idle timeouts with
+/// connection cancellation/abort on timeout or stream cancel, strict total
+/// deadline for auth session creation endpoints, and bounded response draining.
 class SecureHttpClient extends http.BaseClient {
   static const Duration defaultConnectTimeout = Duration(seconds: 15);
   static const Duration defaultRequestTimeout = Duration(seconds: 45);
+  static const Duration defaultResponseBodyIdleTimeout = Duration(seconds: 45);
+  static const Duration defaultAuthSessionTimeout = Duration(seconds: 18);
   static const Duration defaultDrainTimeout = Duration(seconds: 5);
   static const int defaultMaxRedirects = 5;
 
@@ -30,6 +33,8 @@ class SecureHttpClient extends http.BaseClient {
 
   final Duration connectTimeout;
   final Duration requestTimeout;
+  final Duration responseBodyIdleTimeout;
+  final Duration authSessionTimeout;
   final Duration drainTimeout;
   final int maxRedirects;
   final HttpClient? _customHttpClient;
@@ -40,6 +45,8 @@ class SecureHttpClient extends http.BaseClient {
   SecureHttpClient({
     this.connectTimeout = defaultConnectTimeout,
     this.requestTimeout = defaultRequestTimeout,
+    this.responseBodyIdleTimeout = defaultResponseBodyIdleTimeout,
+    this.authSessionTimeout = defaultAuthSessionTimeout,
     this.drainTimeout = defaultDrainTimeout,
     this.maxRedirects = defaultMaxRedirects,
     HttpClient? httpClient,
@@ -70,6 +77,56 @@ class SecureHttpClient extends http.BaseClient {
     }
   }
 
+  /// Returns `true` for Supabase auth session-creating endpoints that require
+  /// a strict total deadline (including full response body read):
+  /// - `/auth/v1/token` with `grant_type=password`
+  /// - `/auth/v1/signup`
+  ///
+  /// Explicitly excludes `grant_type=refresh_token` and other token grant types.
+  static bool isAuthSessionCreationRequest(Uri uri) {
+    var path = uri.path.toLowerCase();
+    while (path.length > 1 && path.endsWith('/')) {
+      path = path.substring(0, path.length - 1);
+    }
+    if (path == '/auth/v1/signup' || path.endsWith('/auth/v1/signup')) {
+      return true;
+    }
+    if (path == '/auth/v1/token' || path.endsWith('/auth/v1/token')) {
+      final grantType = uri.queryParameters['grant_type']?.toLowerCase();
+      return grantType == 'password';
+    }
+    return false;
+  }
+
+  static Object _sanitizeTransportError(Object error) {
+    if (error is HttpException) {
+      return http.ClientException(
+        'Koneksi HTTP terputus atau tidak valid.',
+      );
+    }
+    if (error is TlsException) {
+      return http.ClientException(
+        'Koneksi aman (TLS/SSL) gagal.',
+      );
+    }
+    if (error is http.ClientException && error.uri != null) {
+      return http.ClientException(error.message);
+    }
+    return error;
+  }
+
+  Duration _effectiveTimeout(Duration base, DateTime? totalDeadlineAt) {
+    if (totalDeadlineAt == null) return base;
+    final remaining = totalDeadlineAt.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      throw TimeoutException(
+        'Permintaan jaringan melebihi batas waktu.',
+        authSessionTimeout,
+      );
+    }
+    return remaining < base ? remaining : base;
+  }
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     validateHttpsUri(request.url);
@@ -83,6 +140,10 @@ class SecureHttpClient extends http.BaseClient {
   Future<http.StreamedResponse> _sendViaInnerClient(
     http.BaseRequest request,
   ) async {
+    final isAuthSession = isAuthSessionCreationRequest(request.url);
+    final totalDeadlineAt =
+        isAuthSession ? DateTime.now().add(authSessionTimeout) : null;
+
     final bodyBytes = await request.finalize().toBytes();
     var currentUri = request.url;
     var currentMethod = request.method;
@@ -97,6 +158,8 @@ class SecureHttpClient extends http.BaseClient {
     var redirectCount = 0;
     while (true) {
       validateHttpsUri(currentUri, isRedirect: redirectCount > 0);
+      final effectiveRequestTimeout =
+          _effectiveTimeout(requestTimeout, totalDeadlineAt);
 
       final outgoing = http.Request(currentMethod, currentUri)
         ..followRedirects = false
@@ -106,15 +169,24 @@ class SecureHttpClient extends http.BaseClient {
         outgoing.bodyBytes = currentBody;
       }
 
-      final response = await _innerClient!.send(outgoing).timeout(
-        requestTimeout,
-        onTimeout: () {
-          throw TimeoutException(
-            'Permintaan jaringan melebihi batas waktu.',
-            requestTimeout,
-          );
-        },
-      );
+      final http.StreamedResponse response;
+      try {
+        response = await _innerClient!.send(outgoing).timeout(
+          effectiveRequestTimeout,
+          onTimeout: () {
+            throw TimeoutException(
+              'Permintaan jaringan melebihi batas waktu.',
+              isAuthSession ? authSessionTimeout : requestTimeout,
+            );
+          },
+        );
+      } on TimeoutException {
+        rethrow;
+      } on SecurityNetworkException {
+        rethrow;
+      } catch (e) {
+        throw _sanitizeTransportError(e);
+      }
 
       final location = _findLocationHeader(response.headers);
       if (_redirectStatusCodes.contains(response.statusCode) &&
@@ -129,7 +201,11 @@ class SecureHttpClient extends http.BaseClient {
             await _safeDrain(response.stream);
             validateHttpsUri(nextUri, isRedirect: true);
           }
-          return response;
+          return _wrapInnerResponse(
+            response,
+            request,
+            totalDeadlineAt: totalDeadlineAt,
+          );
         }
 
         await _safeDrain(response.stream);
@@ -157,13 +233,42 @@ class SecureHttpClient extends http.BaseClient {
         continue;
       }
 
-      return response;
+      return _wrapInnerResponse(
+        response,
+        request,
+        totalDeadlineAt: totalDeadlineAt,
+      );
     }
+  }
+
+  http.StreamedResponse _wrapInnerResponse(
+    http.StreamedResponse response,
+    http.BaseRequest request, {
+    DateTime? totalDeadlineAt,
+  }) {
+    return http.StreamedResponse(
+      _wrapResponseStream(
+        response.stream,
+        onAbort: () {},
+        totalDeadlineAt: totalDeadlineAt,
+      ),
+      response.statusCode,
+      contentLength: response.contentLength,
+      request: response.request ?? request,
+      headers: response.headers,
+      isRedirect: response.isRedirect,
+      persistentConnection: response.persistentConnection,
+      reasonPhrase: response.reasonPhrase,
+    );
   }
 
   Future<http.StreamedResponse> _sendViaIoClient(
     http.BaseRequest request,
   ) async {
+    final isAuthSession = isAuthSessionCreationRequest(request.url);
+    final totalDeadlineAt =
+        isAuthSession ? DateTime.now().add(authSessionTimeout) : null;
+
     final bodyBytes = await request.finalize().toBytes();
     var currentUri = request.url;
     var currentMethod = request.method;
@@ -179,42 +284,53 @@ class SecureHttpClient extends http.BaseClient {
     while (true) {
       validateHttpsUri(currentUri, isRedirect: redirectCount > 0);
 
+      final effectiveRequestTimeout =
+          _effectiveTimeout(requestTimeout, totalDeadlineAt);
+      final effectiveConnectTimeout =
+          _effectiveTimeout(connectTimeout, totalDeadlineAt);
+      final reportedTimeout =
+          isAuthSession ? authSessionTimeout : requestTimeout;
+
       HttpClientRequest? ioRequest;
       var timedOut = false;
-      final deadlineTimer = Timer(requestTimeout, () {
+      final deadlineTimer = Timer(effectiveRequestTimeout, () {
         timedOut = true;
-        ioRequest?.abort(
-          TimeoutException(
-            'Permintaan jaringan melebihi batas waktu.',
-            requestTimeout,
-          ),
-        );
+        try {
+          ioRequest?.abort(
+            TimeoutException(
+              'Permintaan jaringan melebihi batas waktu.',
+              reportedTimeout,
+            ),
+          );
+        } catch (_) {}
       });
 
       try {
         ioRequest = await _ioClient
             .openUrl(currentMethod, currentUri)
             .timeout(
-          connectTimeout,
+          effectiveConnectTimeout,
           onTimeout: () {
             timedOut = true;
             throw TimeoutException(
               'Koneksi jaringan melebihi batas waktu.',
-              connectTimeout,
+              effectiveConnectTimeout,
             );
           },
         );
 
         if (timedOut) {
-          ioRequest.abort(
-            TimeoutException(
-              'Permintaan jaringan melebihi batas waktu.',
-              requestTimeout,
-            ),
-          );
+          try {
+            ioRequest.abort(
+              TimeoutException(
+                'Permintaan jaringan melebihi batas waktu.',
+                reportedTimeout,
+              ),
+            );
+          } catch (_) {}
           throw TimeoutException(
             'Permintaan jaringan melebihi batas waktu.',
-            requestTimeout,
+            reportedTimeout,
           );
         }
 
@@ -228,24 +344,34 @@ class SecureHttpClient extends http.BaseClient {
           ioRequest.add(currentBody);
         }
 
+        final closeTimeout = _effectiveTimeout(requestTimeout, totalDeadlineAt);
         final ioResponse = await ioRequest.close().timeout(
-          requestTimeout,
+          closeTimeout,
           onTimeout: () {
             timedOut = true;
-            ioRequest?.abort(
-              TimeoutException(
-                'Permintaan jaringan melebihi batas waktu.',
-                requestTimeout,
-              ),
-            );
+            try {
+              ioRequest?.abort(
+                TimeoutException(
+                  'Permintaan jaringan melebihi batas waktu.',
+                  reportedTimeout,
+                ),
+              );
+            } catch (_) {}
             throw TimeoutException(
               'Permintaan jaringan melebihi batas waktu.',
-              requestTimeout,
+              reportedTimeout,
             );
           },
         );
 
         deadlineTimer.cancel();
+
+        final activeRequest = ioRequest;
+        void abortRequest() {
+          try {
+            activeRequest.abort();
+          } catch (_) {}
+        }
 
         final location = ioResponse.headers.value(HttpHeaders.locationHeader);
         if (_redirectStatusCodes.contains(ioResponse.statusCode) &&
@@ -256,13 +382,18 @@ class SecureHttpClient extends http.BaseClient {
           if (!request.followRedirects) {
             if (nextUri.scheme.toLowerCase() != 'https' ||
                 nextUri.host.isEmpty) {
-              await _safeDrain(ioResponse);
+              await _safeDrain(ioResponse, onAbort: abortRequest);
               validateHttpsUri(nextUri, isRedirect: true);
             }
-            return _toStreamedResponse(ioResponse, request);
+            return _toStreamedResponse(
+              ioResponse,
+              request,
+              onAbort: abortRequest,
+              totalDeadlineAt: totalDeadlineAt,
+            );
           }
 
-          await _safeDrain(ioResponse);
+          await _safeDrain(ioResponse, onAbort: abortRequest);
           validateHttpsUri(nextUri, isRedirect: true);
 
           redirectCount++;
@@ -287,18 +418,27 @@ class SecureHttpClient extends http.BaseClient {
           continue;
         }
 
-        return _toStreamedResponse(ioResponse, request);
+        return _toStreamedResponse(
+          ioResponse,
+          request,
+          onAbort: abortRequest,
+          totalDeadlineAt: totalDeadlineAt,
+        );
       } on TimeoutException {
-        ioRequest?.abort();
+        try {
+          ioRequest?.abort();
+        } catch (_) {}
+        rethrow;
+      } on SecurityNetworkException {
         rethrow;
       } catch (e) {
         if (timedOut) {
           throw TimeoutException(
             'Permintaan jaringan melebihi batas waktu.',
-            requestTimeout,
+            reportedTimeout,
           );
         }
-        rethrow;
+        throw _sanitizeTransportError(e);
       } finally {
         deadlineTimer.cancel();
       }
@@ -307,15 +447,21 @@ class SecureHttpClient extends http.BaseClient {
 
   http.StreamedResponse _toStreamedResponse(
     HttpClientResponse ioResponse,
-    http.BaseRequest request,
-  ) {
+    http.BaseRequest request, {
+    required void Function() onAbort,
+    DateTime? totalDeadlineAt,
+  }) {
     final headers = <String, String>{};
     ioResponse.headers.forEach((name, values) {
       headers[name] = values.join(',');
     });
 
     return http.StreamedResponse(
-      ioResponse,
+      _wrapResponseStream(
+        ioResponse,
+        onAbort: onAbort,
+        totalDeadlineAt: totalDeadlineAt,
+      ),
       ioResponse.statusCode,
       contentLength:
           ioResponse.contentLength == -1 ? null : ioResponse.contentLength,
@@ -324,6 +470,121 @@ class SecureHttpClient extends http.BaseClient {
       isRedirect: ioResponse.isRedirect,
       reasonPhrase: ioResponse.reasonPhrase,
     );
+  }
+
+  Stream<List<int>> _wrapResponseStream(
+    Stream<List<int>> source, {
+    required void Function() onAbort,
+    DateTime? totalDeadlineAt,
+  }) {
+    late final StreamController<List<int>> controller;
+    StreamSubscription<List<int>>? subscription;
+    Timer? idleTimer;
+    Timer? totalTimer;
+    var sourceDone = false;
+    var aborted = false;
+
+    void cancelTimers() {
+      idleTimer?.cancel();
+      idleTimer = null;
+      totalTimer?.cancel();
+      totalTimer = null;
+    }
+
+    void triggerAbort() {
+      if (!aborted) {
+        aborted = true;
+        onAbort();
+      }
+    }
+
+    void failWithTimeout(Duration duration) {
+      cancelTimers();
+      final cancelFuture = subscription?.cancel();
+      subscription = null;
+      if (cancelFuture != null) {
+        unawaited(cancelFuture.catchError((_) {}));
+      }
+      triggerAbort();
+      if (!controller.isClosed) {
+        controller.addError(
+          TimeoutException(
+            'Permintaan jaringan melebihi batas waktu.',
+            duration,
+          ),
+        );
+        unawaited(controller.close());
+      }
+    }
+
+    void resetIdleTimer() {
+      idleTimer?.cancel();
+      idleTimer = Timer(
+        responseBodyIdleTimeout,
+        () => failWithTimeout(responseBodyIdleTimeout),
+      );
+    }
+
+    controller = StreamController<List<int>>(
+      onListen: () {
+        if (totalDeadlineAt != null) {
+          final remaining = totalDeadlineAt.difference(DateTime.now());
+          if (remaining <= Duration.zero) {
+            failWithTimeout(authSessionTimeout);
+            return;
+          }
+          totalTimer = Timer(
+            remaining,
+            () => failWithTimeout(authSessionTimeout),
+          );
+        }
+
+        resetIdleTimer();
+        subscription = source.listen(
+          (chunk) {
+            if (controller.isClosed) return;
+            resetIdleTimer();
+            controller.add(chunk);
+          },
+          onError: (Object error, StackTrace stackTrace) {
+            cancelTimers();
+            sourceDone = true;
+            if (!controller.isClosed) {
+              controller.addError(_sanitizeTransportError(error), stackTrace);
+              unawaited(controller.close());
+            }
+          },
+          onDone: () {
+            cancelTimers();
+            sourceDone = true;
+            if (!controller.isClosed) {
+              unawaited(controller.close());
+            }
+          },
+          cancelOnError: true,
+        );
+      },
+      onPause: () {
+        subscription?.pause();
+      },
+      onResume: () {
+        subscription?.resume();
+      },
+      onCancel: () {
+        cancelTimers();
+        final cancelFuture = subscription?.cancel();
+        subscription = null;
+        if (!sourceDone) {
+          triggerAbort();
+        }
+        if (cancelFuture != null) {
+          return cancelFuture.catchError((_) {});
+        }
+        return null;
+      },
+    );
+
+    return controller.stream;
   }
 
   String? _findLocationHeader(Map<String, String> headers) {
@@ -381,12 +642,41 @@ class SecureHttpClient extends http.BaseClient {
     return (method: nextMethod, headers: nextHeaders, body: nextBody);
   }
 
-  Future<void> _safeDrain(Stream<List<int>> stream) async {
+  Future<void> _safeDrain(
+    Stream<List<int>> stream, {
+    void Function()? onAbort,
+  }) async {
+    final completer = Completer<void>();
+    StreamSubscription<List<int>>? subscription;
+    Timer? timer;
+
+    void finish({required bool abort}) {
+      timer?.cancel();
+      timer = null;
+      final cancelFuture = subscription?.cancel();
+      subscription = null;
+      if (abort) {
+        onAbort?.call();
+      }
+      if (cancelFuture != null) {
+        unawaited(cancelFuture.catchError((_) {}));
+      }
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    }
+
     try {
-      await stream.drain<void>().timeout(drainTimeout);
+      timer = Timer(drainTimeout, () => finish(abort: true));
+      subscription = stream.listen(
+        (_) {},
+        onError: (_, __) => finish(abort: true),
+        onDone: () => finish(abort: false),
+        cancelOnError: true,
+      );
+      await completer.future;
     } catch (_) {
-      // Bounded drain: ignore timeout/stream cleanup errors so draining
-      // can never hang indefinitely.
+      finish(abort: true);
     }
   }
 
