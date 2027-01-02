@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:agrinova/core/constants/env_config.dart';
 import 'package:agrinova/core/services/app_logger.dart';
+import 'package:agrinova/core/services/secure_http_client.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 import 'package:agrinova/data/repositories/drug_repository.dart';
 
 /// Service yang membungkus seluruh model AI HuggingFace Space:
@@ -14,10 +16,41 @@ import 'package:agrinova/data/repositories/drug_repository.dart';
 ///
 /// Seluruh output dinormalisasi ke {label, confidence} dengan confidence 0..1.
 class PestScannerService {
+  static const Duration defaultConnectTimeout = Duration(seconds: 20);
+  static const Duration defaultRequestTimeout = Duration(seconds: 95);
+
   // HuggingFace Spaces need up to 90s to wake from sleep (cold start)
   static const Duration _hfTimeout = Duration(seconds: 90);
+  static const Duration _hfResponseReadTimeout = Duration(seconds: 30);
   // Gemini Vision fast failover timeout (45s per model attempt)
   static const Duration _geminiTimeout = Duration(seconds: 45);
+
+  final http.Client _httpClient;
+  final bool _ownsClient;
+  final Duration _hfRequestTimeout;
+  final Duration _hfReadTimeout;
+  final Duration _geminiRequestTimeout;
+  final Duration _retryDelay;
+  final String? _geminiApiKeyOverride;
+
+  PestScannerService({
+    http.Client? httpClient,
+    Duration? hfTimeout,
+    Duration? hfResponseReadTimeout,
+    Duration? geminiTimeout,
+    Duration? retryDelay,
+    String? geminiApiKey,
+  })  : _ownsClient = httpClient == null,
+        _hfRequestTimeout = hfTimeout ?? _hfTimeout,
+        _hfReadTimeout = hfResponseReadTimeout ?? _hfResponseReadTimeout,
+        _geminiRequestTimeout = geminiTimeout ?? _geminiTimeout,
+        _retryDelay = retryDelay ?? const Duration(milliseconds: 800),
+        _geminiApiKeyOverride = geminiApiKey,
+        _httpClient = httpClient ??
+            SecureHttpClient(
+              connectTimeout: defaultConnectTimeout,
+              requestTimeout: defaultRequestTimeout,
+            );
 
   // ─── Deteksi jenis tanaman (MODEL_PLANT) ──────────────────────────────────
   /// Mengembalikan {plant: 'Tomat'|'Padi'|'Teh', confidence: 0..1, accepted: bool}
@@ -43,7 +76,7 @@ class PestScannerService {
       final Uri url = Uri.parse('${EnvConfig.modelTomatoUrl}/predict');
       AppLogger().debug('PestScannerService', 'MODEL_TOMATO: POST to $url');
 
-      final response = await http
+      final response = await _httpClient
           .post(
             url,
             headers: {
@@ -52,15 +85,15 @@ class PestScannerService {
             },
             body: jsonEncode({'image_url': imageUrl}),
           )
-          .timeout(_hfTimeout);
+          .timeout(_hfRequestTimeout);
 
       AppLogger().debug(
         'PestScannerService',
-        'MODEL_TOMATO: ${response.statusCode} ${response.body}',
+        'MODEL_TOMATO: status ${response.statusCode}',
       );
 
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
+        final data = _decodeJsonMap(response.body, tag: 'MODEL_TOMATO');
         return {
           'label': (data['label'] ?? 'Tidak Diketahui').toString(),
           'confidence': _asDouble(data['confidence']) / 100.0,
@@ -72,7 +105,8 @@ class PestScannerService {
     } on SocketException {
       throw Exception('Masalah koneksi internet. Silakan periksa jaringan Anda.');
     } on http.ClientException catch (e) {
-      throw Exception('Kesalahan pada client HTTP: ${e.message}');
+      AppLogger().warning('PestScannerService', 'MODEL_TOMATO HTTP client error', e);
+      throw Exception('Gagal terhubung ke server AI. Periksa koneksi internet Anda.');
     } catch (e) {
       AppLogger().warning('PestScannerService', 'MODEL_TOMATO Exception', e);
       rethrow;
@@ -119,31 +153,53 @@ class PestScannerService {
     required String tag,
   }) async {
     try {
+      final fileLength = await image.length();
+      SecurityValidators.validateImageFileSize(
+        fileLength,
+        maxBytes: SecurityValidators.defaultMaxImageBytes,
+      );
+      final bytes = await image.readAsBytes();
+      final verifiedMime = SecurityValidators.validateImageBytes(
+        bytes,
+        maxBytes: SecurityValidators.defaultMaxImageBytes,
+        allowHeic: false,
+      );
+      final ext = verifiedMime == 'image/png'
+          ? 'png'
+          : (verifiedMime == 'image/webp' ? 'webp' : 'jpg');
+
       final Uri url = Uri.parse('$baseUrl$path');
       AppLogger().debug('PestScannerService', '$tag: POST (multipart) to $url');
 
       final request = http.MultipartRequest('POST', url)
-        ..files.add(await http.MultipartFile.fromPath('file', image.path));
+        ..files.add(http.MultipartFile.fromBytes(
+          'file',
+          bytes,
+          filename: 'plant_scan.$ext',
+        ));
 
-      final streamed = await request.send().timeout(_hfTimeout);
+      final streamed = await _httpClient.send(request).timeout(_hfRequestTimeout);
       final response =
-          await http.Response.fromStream(streamed).timeout(const Duration(seconds: 30));
+          await http.Response.fromStream(streamed).timeout(_hfReadTimeout);
 
       AppLogger().debug(
         'PestScannerService',
-        '$tag: ${response.statusCode} ${response.body}',
+        '$tag: status ${response.statusCode}',
       );
 
       if (response.statusCode == 200) {
-        return jsonDecode(response.body) as Map<String, dynamic>;
+        return _decodeJsonMap(response.body, tag: tag);
       }
       throw _handleError(response);
+    } on FormatException {
+      rethrow;
     } on TimeoutException {
       throw Exception('Koneksi timeout. Server mungkin sedang inisialisasi, coba lagi.');
     } on SocketException {
       throw Exception('Masalah koneksi internet. Silakan periksa jaringan Anda.');
     } on http.ClientException catch (e) {
-      throw Exception('Kesalahan pada client HTTP: ${e.message}');
+      AppLogger().warning('PestScannerService', '$tag HTTP client error', e);
+      throw Exception('Gagal terhubung ke server AI. Periksa koneksi internet Anda.');
     } catch (e) {
       AppLogger().warning('PestScannerService', '$tag Exception', e);
       rethrow;
@@ -193,13 +249,22 @@ BERIKAN KELUARAN HANYA DALAM FORMAT JSON BERSIH (Strict JSON format tanpa markdo
 
   /// Mengisikan {is_plant, reason, plant_type, disease_name, disease_code, confidence, description, recommendation, prevention}
   Future<Map<String, dynamic>> analyzeWithGeminiVision(File imageFile) async {
-    final apiKey = EnvConfig.geminiApiKey;
+    final apiKey = _geminiApiKeyOverride ?? EnvConfig.geminiApiKey;
     if (apiKey.isEmpty) {
-      throw Exception('GEMINI_API_KEY tidak ditemukan pada konfigurasi aplikasi.');
+      throw Exception('Layanan AI belum dikonfigurasi pada aplikasi.');
     }
 
+    final fileLength = await imageFile.length();
+    SecurityValidators.validateImageFileSize(
+      fileLength,
+      maxBytes: SecurityValidators.defaultMaxImageBytes,
+    );
     final bytes = await imageFile.readAsBytes();
-    final mimeType = _getMimeType(imageFile.path);
+    final mimeType = SecurityValidators.validateImageBytes(
+      bytes,
+      maxBytes: SecurityValidators.defaultMaxImageBytes,
+      allowHeic: true,
+    );
     final base64Image = base64Encode(bytes);
 
     const candidateModels = [
@@ -228,7 +293,10 @@ BERIKAN KELUARAN HANYA DALAM FORMAT JSON BERSIH (Strict JSON format tanpa markdo
       ]
     });
 
-    Object? lastError;
+    var hadTimeout = false;
+    var hadNetworkError = false;
+    var hadQuotaError = false;
+    var hadFailure = false;
 
     for (final model in candidateModels) {
       final Uri url = Uri.parse(
@@ -238,7 +306,7 @@ BERIKAN KELUARAN HANYA DALAM FORMAT JSON BERSIH (Strict JSON format tanpa markdo
       try {
         AppLogger().debug('PestScannerService', 'GeminiVision: POST to $url');
 
-        final response = await http
+        final response = await _httpClient
             .post(
               url,
               headers: {
@@ -247,7 +315,7 @@ BERIKAN KELUARAN HANYA DALAM FORMAT JSON BERSIH (Strict JSON format tanpa markdo
               },
               body: bodyPayload,
             )
-            .timeout(_geminiTimeout);
+            .timeout(_geminiRequestTimeout);
 
         if (response.statusCode == 200) {
           final resData = jsonDecode(response.body) as Map<String, dynamic>;
@@ -271,25 +339,114 @@ BERIKAN KELUARAN HANYA DALAM FORMAT JSON BERSIH (Strict JSON format tanpa markdo
             }
           }
         } else {
-          lastError = 'Gemini status ${response.statusCode}: ${response.body}';
+          hadFailure = true;
+          if (response.statusCode == 429) {
+            hadQuotaError = true;
+          }
           AppLogger().warning(
             'PestScannerService',
             'GeminiVision: Model $model status ${response.statusCode}, trying next model...',
           );
-          await Future.delayed(const Duration(milliseconds: 800));
+          if (_retryDelay > Duration.zero) {
+            await Future.delayed(_retryDelay);
+          }
+        }
+      } on TimeoutException catch (e) {
+        hadTimeout = true;
+        hadFailure = true;
+        AppLogger().warning(
+          'PestScannerService',
+          'GeminiVision: Timeout on model $model',
+          e,
+        );
+        if (_retryDelay > Duration.zero) {
+          await Future.delayed(_retryDelay);
+        }
+      } on SocketException catch (e) {
+        hadNetworkError = true;
+        hadFailure = true;
+        AppLogger().warning(
+          'PestScannerService',
+          'GeminiVision: Network error on model $model',
+          e,
+        );
+        if (_retryDelay > Duration.zero) {
+          await Future.delayed(_retryDelay);
+        }
+      } on http.ClientException catch (e) {
+        hadNetworkError = true;
+        hadFailure = true;
+        AppLogger().warning(
+          'PestScannerService',
+          'GeminiVision: HTTP client error on model $model',
+          e,
+        );
+        if (_retryDelay > Duration.zero) {
+          await Future.delayed(_retryDelay);
         }
       } catch (e) {
-        lastError = e;
+        hadFailure = true;
         AppLogger().warning(
           'PestScannerService',
           'GeminiVision: Exception on model $model',
           e,
         );
-        await Future.delayed(const Duration(milliseconds: 800));
+        if (_retryDelay > Duration.zero) {
+          await Future.delayed(_retryDelay);
+        }
       }
     }
 
-    throw Exception('Gagal melakukan analisis Gemini Vision: ${lastError ?? "Server sibuk"}');
+    if (hadTimeout) {
+      throw TimeoutException(
+        'Analisis gambar melebihi batas waktu. Silakan coba lagi.',
+      );
+    }
+    if (hadNetworkError) {
+      throw Exception(
+        'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.',
+      );
+    }
+    if (hadQuotaError) {
+      throw Exception(
+        'Terlalu banyak permintaan ke server AI (429). Silakan coba beberapa saat lagi.',
+      );
+    }
+    throw Exception(
+      hadFailure
+          ? 'Gagal melakukan analisis Gemini Vision. Server sedang sibuk, silakan coba lagi.'
+          : 'Tidak ada hasil analisis dari server AI.',
+    );
+  }
+
+  void dispose() {
+    if (_ownsClient) {
+      _httpClient.close();
+    }
+  }
+
+  Map<String, dynamic> _decodeJsonMap(String body, {required String tag}) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) {
+        return decoded;
+      }
+      if (decoded is Map) {
+        return Map<String, dynamic>.from(decoded);
+      }
+      AppLogger().warning(
+        'PestScannerService',
+        '$tag returned non-object JSON payload',
+      );
+      throw Exception(
+        'Respons dari server AI tidak valid. Silakan coba lagi nanti.',
+      );
+    } on FormatException catch (e) {
+      AppLogger().warning('PestScannerService', '$tag invalid JSON response', e);
+      throw Exception(
+        'Respons dari server AI tidak valid. Silakan coba lagi nanti.',
+      );
+    }
   }
 
   double _asDouble(dynamic value) {
@@ -297,27 +454,19 @@ BERIKAN KELUARAN HANYA DALAM FORMAT JSON BERSIH (Strict JSON format tanpa markdo
     return double.tryParse(value?.toString() ?? '') ?? 0.0;
   }
 
-  String _getMimeType(String path) {
-    final lower = path.toLowerCase();
-    if (lower.endsWith('.png')) return 'image/png';
-    if (lower.endsWith('.webp')) return 'image/webp';
-    if (lower.endsWith('.heic')) return 'image/heic';
-    if (lower.endsWith('.heif')) return 'image/heif';
-    return 'image/jpeg';
-  }
-
   Exception _handleError(http.Response response) {
-    try {
-      final data = jsonDecode(response.body);
-      if (data['error'] != null) {
-        return Exception('Model Error: ${data['error']}');
-      }
-    } catch (_) {}
+    AppLogger().warning(
+      'PestScannerService',
+      'Model API error status ${response.statusCode}',
+    );
 
     switch (response.statusCode) {
       case 404:
         return Exception(
-            'Endpoint model tidak ditemukan (404). Periksa konfigurasi URL di .env.');
+            'Endpoint model tidak ditemukan (404). Silakan coba lagi nanti.');
+      case 429:
+        return Exception(
+            'Terlalu banyak permintaan ke server AI (429). Silakan coba lagi nanti.');
       case 500:
         return Exception(
             'Server model mengalami gangguan (500). Silakan coba lagi nanti.');
@@ -326,7 +475,7 @@ BERIKAN KELUARAN HANYA DALAM FORMAT JSON BERSIH (Strict JSON format tanpa markdo
             'Model sedang dalam proses inisialisasi atau sedang sibuk (503).');
       default:
         return Exception(
-            'Gagal menghubungi model AI (Status: ${response.statusCode})');
+            'Gagal menghubungi model AI (Status: ${response.statusCode}).');
     }
   }
 }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -12,10 +13,11 @@ import 'scanner_state.dart';
 import 'package:agrinova/core/services/app_logger.dart';
 
 class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
-  final ImagePicker _picker = ImagePicker();
-  final PestScannerService _scannerService = PestScannerService();
-  final PestService _pestService = PestService();
-  final LocalOnnxService _localOnnxService = LocalOnnxService();
+  final ImagePicker _picker;
+  final PestScannerService _scannerService;
+  final bool _ownsScannerService;
+  final PestService _pestService;
+  final LocalOnnxService _localOnnxService;
   final DrugRepository _drugRepository;
 
   /// Hanya 3 jenis tanaman yang didukung model penyakit.
@@ -23,14 +25,32 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
 
   String _currentPlantType = 'Tomat';
 
-  ScannerBloc({DrugRepository? drugRepository})
-      : _drugRepository = drugRepository ?? DrugRepository(),
+  ScannerBloc({
+    DrugRepository? drugRepository,
+    PestScannerService? scannerService,
+    PestService? pestService,
+    LocalOnnxService? localOnnxService,
+    ImagePicker? picker,
+  })  : _picker = picker ?? ImagePicker(),
+        _ownsScannerService = scannerService == null,
+        _scannerService = scannerService ?? PestScannerService(),
+        _pestService = pestService ?? PestService(),
+        _localOnnxService = localOnnxService ?? LocalOnnxService(),
+        _drugRepository = drugRepository ?? DrugRepository(),
         super(const ScannerInitial()) {
     on<ScanWithSelectedPlant>(_onScanWithSelectedPlant);
     on<ScanWithAutoDetect>(_onScanWithAutoDetect);
     on<ScanWithLocalOnnx>(_onScanWithLocalOnnx);
     on<ResetScanner>(_onResetScanner);
     on<SetPlantType>(_onSetPlantType);
+  }
+
+  @override
+  Future<void> close() {
+    if (_ownsScannerService) {
+      _scannerService.dispose();
+    }
+    return super.close();
   }
 
   void _onSetPlantType(SetPlantType event, Emitter<ScannerState> emit) {
@@ -140,8 +160,13 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         recommendedDrugs: drugResult.drugs,
         drugCatalogLoadFailed: drugResult.loadFailed,
       ));
+    } on FormatException catch (e) {
+      AppLogger().warning('ScannerBloc', 'LocalOnnx image validation failed', e);
+      emit(ScannerError(e.message));
     } catch (e) {
-      emit(ScannerError('Gagal menjalankan model lokal: ${e.toString()}'));
+      AppLogger().warning('ScannerBloc', 'LocalOnnx inference failed', e);
+      emit(const ScannerError(
+          'Gagal menjalankan model lokal. Pastikan gambar valid lalu coba lagi.'));
     }
   }
 
@@ -192,8 +217,19 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
 
       // Upload gambar ke cloud storage (hanya untuk histori)
       String cloudImageUrl = '';
+      String? historySaveNotice;
       try {
         cloudImageUrl = await _pestService.uploadImage(imagePath);
+      } on FormatException catch (e) {
+        AppLogger().warning(
+          'ScannerBloc',
+          'PestScanner: Upload image for history skipped due to format validation',
+          e,
+        );
+        final lowerMsg = e.message.toLowerCase();
+        historySaveNotice = lowerMsg.contains('heic') || lowerMsg.contains('heif')
+            ? 'Hasil scan berhasil, namun foto berformat HEIC tidak dapat diunggah/disimpan ke riwayat. Gunakan format JPG, PNG, atau WEBP untuk menyimpan riwayat.'
+            : 'Hasil scan berhasil, namun gambar tidak dapat disimpan ke riwayat (${e.message}).';
       } catch (e) {
         AppLogger().warning(
           'ScannerBloc',
@@ -231,7 +267,12 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
             );
 
       // Simpan histori
-      final userId = Supabase.instance.client.auth.currentUser?.id;
+      String? userId;
+      try {
+        userId = Supabase.instance.client.auth.currentUser?.id;
+      } catch (_) {
+        userId = null;
+      }
       if (cloudImageUrl.isNotEmpty && userId != null) {
         await _pestService.savePredictionHistory({
           'user_id': userId,
@@ -254,11 +295,28 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         recommendedDrugs: drugResult.drugs,
         drugCatalogLoadFailed: drugResult.loadFailed,
         diseaseCode: isUncertain ? null : diseaseCode,
+        historySaveNotice: historySaveNotice,
       ));
+    } on FormatException catch (e) {
+      AppLogger().warning('ScannerBloc', 'AutoDetect image validation failed', e);
+      emit(ScannerError(e.message));
+    } on TimeoutException catch (e) {
+      AppLogger().warning('ScannerBloc', 'AutoDetect timeout', e);
+      emit(const ScannerError(
+          'Analisis gambar melebihi batas waktu. Silakan coba lagi.'));
     } catch (e) {
       AppLogger().warning('ScannerBloc', 'ScannerBloc error', e);
-      emit(const ScannerError(
-          'Gambar tidak terdeteksi sebagai tanaman. Silakan foto ulang tanaman atau daun dengan jelas.'));
+      final msg = e.toString().toLowerCase();
+      if (msg.contains('koneksi internet') || msg.contains('socket')) {
+        emit(const ScannerError(
+            'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.'));
+      } else if (msg.contains('429') || msg.contains('terlalu banyak')) {
+        emit(const ScannerError(
+            'Terlalu banyak permintaan ke server AI. Silakan coba lagi nanti.'));
+      } else {
+        emit(const ScannerError(
+            'Gagal menganalisis gambar tanaman. Silakan foto ulang tanaman atau daun dengan jelas.'));
+      }
     }
   }
 
@@ -276,7 +334,9 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       emit(ScannerImagePicked(image.path));
       return image.path;
     } catch (e) {
-      emit(ScannerError('Gagal mengambil gambar: $e'));
+      AppLogger().warning('ScannerBloc', 'Pick image failed', e);
+      emit(const ScannerError(
+          'Gagal mengambil gambar. Periksa izin kamera atau galeri.'));
       return null;
     }
   }
@@ -301,9 +361,13 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         }
         cloudImageUrl = await _pestService.uploadImage(imagePath);
         AppLogger().debug('ScannerBloc', 'PestScanner: Image uploaded to $cloudImageUrl');
+      } on FormatException {
+        rethrow;
       } catch (e) {
         if (plantType == 'Tomat') {
-          throw Exception('Gagal mengunggah gambar ke cloud storage: $e');
+          AppLogger().warning('ScannerBloc', 'Upload image failed for Tomat', e);
+          throw Exception(
+              'Gagal mengunggah gambar untuk analisis. Periksa koneksi internet lalu coba lagi.');
         }
         AppLogger().warning(
           'ScannerBloc',
@@ -375,8 +439,29 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         recommendedDrugs: drugResult.drugs,
         drugCatalogLoadFailed: drugResult.loadFailed,
       ));
+    } on FormatException catch (e) {
+      AppLogger().warning('ScannerBloc', 'Disease analysis image validation failed', e);
+      emit(ScannerError(e.message));
+    } on TimeoutException catch (e) {
+      AppLogger().warning('ScannerBloc', 'Disease analysis timeout', e);
+      emit(const ScannerError(
+          'Koneksi timeout. Server mungkin sedang inisialisasi, silakan coba lagi.'));
     } catch (e) {
-      emit(ScannerError('Terjadi kesalahan saat analisis: ${e.toString()}'));
+      AppLogger().warning('ScannerBloc', 'Disease analysis failed', e);
+      final msg = e.toString().toLowerCase();
+      if (msg.contains('timeout') || msg.contains('batas waktu')) {
+        emit(const ScannerError(
+            'Koneksi timeout. Server mungkin sedang inisialisasi, silakan coba lagi.'));
+      } else if (msg.contains('koneksi internet') || msg.contains('socket')) {
+        emit(const ScannerError(
+            'Masalah koneksi internet. Silakan periksa jaringan Anda.'));
+      } else if (msg.contains('429') || msg.contains('terlalu banyak')) {
+        emit(const ScannerError(
+            'Terlalu banyak permintaan ke server AI. Silakan coba lagi nanti.'));
+      } else {
+        emit(const ScannerError(
+            'Terjadi kesalahan saat menganalisis gambar. Silakan coba lagi.'));
+      }
     }
   }
 

@@ -29,6 +29,52 @@ class ChatbotScreen extends StatelessWidget {
     this.autoSend = false,
   });
 
+  @visibleForTesting
+  static String friendlyErrorMessage(String raw) {
+    final lower = raw.toLowerCase();
+    if (lower.startsWith('ukuran gambar') ||
+        lower.startsWith('format gambar') ||
+        lower.startsWith('format file') ||
+        lower.startsWith('file gambar') ||
+        lower.startsWith('gagal membaca file gambar') ||
+        lower.startsWith('koneksi terputus saat menerima jawaban')) {
+      return raw;
+    }
+    if (lower.contains('api key') ||
+        lower.contains('apikey') ||
+        lower.contains('403') ||
+        lower.contains('401') ||
+        lower.contains('permission')) {
+      return 'Layanan Asisten Tani tidak dapat diakses. Periksa konfigurasi aplikasi.';
+    }
+    if (lower.contains('timeout') || lower.contains('batas waktu')) {
+      return 'Permintaan ke Asisten Tani melebihi batas waktu. Silakan coba lagi.';
+    }
+    if (lower.contains('socket') ||
+        lower.contains('network') ||
+        lower.contains('connection') ||
+        lower.contains('host') ||
+        lower.contains('connect') ||
+        lower.contains('tidak ada koneksi')) {
+      return 'Tidak ada koneksi internet.';
+    }
+    if (lower.contains('503') ||
+        lower.contains('high demand') ||
+        lower.contains('unavailable') ||
+        lower.contains('overloaded') ||
+        lower.contains('sedang sibuk')) {
+      return 'Server Gemini AI sedang mengalami lonjakan trafik (503). Sistem telah mencoba model cadangan, silakan coba kirim ulang pesan.';
+    }
+
+    if (lower.contains('quota') ||
+        lower.contains('rate limit') ||
+        lower.contains('429') ||
+        lower.contains('terlalu banyak permintaan')) {
+      return 'Terlalu banyak permintaan, coba lagi nanti.';
+    }
+    return 'Terjadi kendala saat menghubungi Asisten Tani. Silakan coba lagi.';
+  }
+
   @override
   Widget build(BuildContext context) {
     return BlocProvider(
@@ -124,37 +170,7 @@ class _ChatbotViewState extends State<_ChatbotView> {
     super.dispose();
   }
 
-  String _friendlyError(String raw) {
-    final lower = raw.toLowerCase();
-    if (lower.contains('api key') ||
-        lower.contains('apikey') ||
-        lower.contains('invalid') ||
-        lower.contains('403') ||
-        lower.contains('401') ||
-        lower.contains('permission')) {
-      return 'API key tidak valid. Periksa GEMINI_API_KEY di .env.';
-    }
-    if (lower.contains('socket') ||
-        lower.contains('network') ||
-        lower.contains('connection') ||
-        lower.contains('host') ||
-        lower.contains('connect')) {
-      return 'Tidak ada koneksi internet.';
-    }
-    if (lower.contains('503') ||
-        lower.contains('high demand') ||
-        lower.contains('unavailable') ||
-        lower.contains('overloaded')) {
-      return 'Server Gemini AI sedang mengalami lonjakan trafik (503). Sistem telah mencoba model cadangan, silakan coba kirim ulang pesan.';
-    }
-
-    if (lower.contains('quota') ||
-        lower.contains('rate limit') ||
-        lower.contains('429')) {
-      return 'Terlalu banyak permintaan, coba lagi nanti.';
-    }
-    return raw;
-  }
+  String _friendlyError(String raw) => ChatbotScreen.friendlyErrorMessage(raw);
 
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {

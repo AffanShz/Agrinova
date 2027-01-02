@@ -41,6 +41,7 @@ class ScannerSuccess extends ScannerState {
   final List<Map<String, dynamic>> recommendedDrugs;
   final bool drugCatalogLoadFailed;
   final String? diseaseCode;
+  final String? historySaveNotice;
 
   const ScannerSuccess({
     required this.imagePath,
@@ -52,6 +53,7 @@ class ScannerSuccess extends ScannerState {
     this.recommendedDrugs = const [],
     this.drugCatalogLoadFailed = false,
     this.diseaseCode,
+    this.historySaveNotice,
   });
 
   @override
@@ -65,6 +67,7 @@ class ScannerSuccess extends ScannerState {
         recommendedDrugs,
         drugCatalogLoadFailed,
         diseaseCode,
+        historySaveNotice,
       ];
 }
 

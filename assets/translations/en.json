@@ -131,8 +131,8 @@
     },
     "profile": {
         "default_name": "Pak Tani",
-        "image_error": "Failed to pick image: ",
-        "save_error": "Failed to save profile: ",
+        "image_error": "Failed to pick image",
+        "save_error": "Failed to save profile",
         "save_success": "Profile saved successfully!",
         "edit_title": "Edit Profile",
         "name_label": "Full Name",
