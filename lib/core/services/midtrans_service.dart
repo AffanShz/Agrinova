@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:agrinova/core/services/app_logger.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 
 enum PaymentStatus {
   success,
@@ -30,6 +32,15 @@ class MidtransService {
   factory MidtransService() => _instance;
   MidtransService._internal();
 
+  static const Duration _createTransactionTimeout = Duration(seconds: 20);
+  static const Set<String> _allowedPaymentHosts = {
+    'app.midtrans.com',
+    'app.sandbox.midtrans.com',
+  };
+  static const Set<String> _allowedSimulatorHosts = {
+    'simulator.sandbox.midtrans.com',
+  };
+
   SupabaseClient get _supabase => Supabase.instance.client;
 
   Future<MidtransTransactionResult> createTransaction({
@@ -44,6 +55,8 @@ class MidtransService {
         throw Exception('Sesi tidak ditemukan. Silakan masuk kembali.');
       }
 
+      // IMPORTANT: Do NOT automatically retry createTransaction on timeout
+      // to avoid duplicate payment charges/orders.
       final response = await _supabase.functions.invoke(
         'create-midtrans-payment',
         body: {
@@ -52,7 +65,7 @@ class MidtransService {
           'paymentMethod': paymentMethod,
           if (productId != null) 'productId': productId,
         },
-      );
+      ).timeout(_createTransactionTimeout);
 
       if (response.status == 200 && response.data != null) {
         final data = response.data is Map<String, dynamic>
@@ -87,8 +100,17 @@ class MidtransService {
       } catch (_) {}
 
       throw Exception(serverError);
+    } on TimeoutException catch (e) {
+      AppLogger().warning(
+        'MidtransService',
+        'Timeout saat membuat transaksi pembayaran',
+        e,
+      );
+      throw TimeoutException(
+        'Permintaan pembuatan tagihan melebihi batas waktu. Periksa status pembayaran Anda sebelum mencoba lagi.',
+      );
     } catch (e) {
-      AppLogger().debug('Agrinova', '[MidtransService] Error memanggil Edge Function: $e');
+      AppLogger().warning('MidtransService', 'Error memanggil Edge Function', e);
       rethrow;
     }
   }
@@ -96,23 +118,42 @@ class MidtransService {
   /// Membuka link pembayaran Snap di Web Browser eksternal
   Future<bool> openPaymentUrl(String url) async {
     try {
-      final uri = Uri.parse(url);
+      if (!SecurityValidators.isSafeExternalUrl(
+        url,
+        allowedHosts: _allowedPaymentHosts,
+      )) {
+        AppLogger().warning('MidtransService', 'Blocked unsafe payment URL');
+        return false;
+      }
+      final uri = Uri.parse(url.trim());
       if (await canLaunchUrl(uri)) {
         return await launchUrl(uri, mode: LaunchMode.externalApplication);
       }
     } catch (e) {
-      AppLogger().debug('Agrinova', '[MidtransService] Gagal membuka URL pembayaran: $e');
+      AppLogger().warning('MidtransService', 'Gagal membuka URL pembayaran', e);
     }
     return false;
   }
 
   /// Membuka Simulator Resmi Midtrans di Browser (hanya untuk mode demo)
-  Future<void> openMidtransSimulator({String type = 'qris'}) async {
-    final url = _simulatorUrlFor(type);
-    final uri = Uri.parse(url);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
+  Future<bool> openMidtransSimulator({String type = 'qris'}) async {
+    try {
+      final url = _simulatorUrlFor(type);
+      if (!SecurityValidators.isSafeExternalUrl(
+        url,
+        allowedHosts: _allowedSimulatorHosts,
+      )) {
+        AppLogger().warning('MidtransService', 'Blocked unsafe simulator URL');
+        return false;
+      }
+      final uri = Uri.parse(url);
+      if (await canLaunchUrl(uri)) {
+        return await launchUrl(uri, mode: LaunchMode.externalApplication);
+      }
+    } catch (e) {
+      AppLogger().warning('MidtransService', 'Gagal membuka simulator Midtrans', e);
     }
+    return false;
   }
 
   String _simulatorUrlFor(String type) {

@@ -265,7 +265,7 @@ class ChatbotBloc extends Bloc<ChatbotEvent, ChatbotState> {
       }
 
       if (isClosed) return;
-      AppLogger().debug('Agrinova', 'ChatbotBloc Error: $e');
+      AppLogger().warning('ChatbotBloc', 'Failed to send chat message', e);
       currentMessages[botIndex] = ChatMessage(
         id: botMessage.id,
         role: MessageRole.bot,
@@ -293,10 +293,14 @@ class ChatbotBloc extends Bloc<ChatbotEvent, ChatbotState> {
 
       final updatedSessions = _chatbotRepository.getChatSessions();
 
+      final safeError = e is FormatException
+          ? e.message
+          : e.toString().replaceFirst(RegExp(r'^Exception:\s*'), '');
+
       emit(ChatbotError(
         sessionId: sessionId,
         messages: List.from(currentMessages),
-        error: e.toString(),
+        error: safeError,
         sessions: updatedSessions,
       ));
     }

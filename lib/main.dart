@@ -14,6 +14,7 @@ import 'package:agrinova/core/services/secure_local_storage.dart';
 
 import 'package:agrinova/core/services/background_service.dart';
 import 'package:agrinova/core/services/connectivity_service.dart';
+import 'package:agrinova/core/services/pinned_http_client.dart';
 
 // Datasources
 import 'package:agrinova/data/datasources/weather_service.dart';
@@ -48,7 +49,7 @@ import 'package:agrinova/widgets/storage_recovery_app.dart';
 
 bool appStartedOffline = false;
 
-Future<void> _initializeAppServices() async {
+Future<void> _initializeAppServices(PinnedHttpClient pinnedHttpClient) async {
   await NotificationService().init();
 
   // Inisialisasi Background Service (hanya untuk mobile platforms)
@@ -64,6 +65,7 @@ Future<void> _initializeAppServices() async {
     await Supabase.initialize(
       url: EnvConfig.supabaseUrl,
       publishableKey: EnvConfig.supabaseAnonKey,
+      httpClient: pinnedHttpClient,
       // Simpan session (JWT + refresh token) di secure storage,
       // bukan plaintext SharedPreferences.
       authOptions: FlutterAuthClientOptions(
@@ -72,23 +74,23 @@ Future<void> _initializeAppServices() async {
     ).timeout(const Duration(seconds: 10));
     appStartedOffline = false;
   } on TimeoutException {
-    AppLogger().debug('Agrinova', 'Supabase initialization timeout - continuing offline');
+    AppLogger().warning('Main', 'Supabase initialization timeout - continuing offline');
     appStartedOffline = true;
     CacheService().setConnected(false);
   } catch (e) {
-    AppLogger().debug('Agrinova', 'Supabase initialization error: $e - continuing offline');
+    AppLogger().warning('Main', 'Supabase initialization error - continuing offline', e);
     appStartedOffline = true;
     CacheService().setConnected(false);
   }
 }
 
-Widget _buildNormalApp() {
+Widget _buildNormalApp(PinnedHttpClient pinnedHttpClient) {
   return EasyLocalization(
     supportedLocales: const [Locale('id'), Locale('en')],
     path: 'assets/translations',
     fallbackLocale: const Locale('id'),
     startLocale: const Locale('id'),
-    child: const MainApp(),
+    child: MainApp(httpClient: pinnedHttpClient),
   );
 }
 
@@ -97,7 +99,15 @@ Future<void> main() async {
   AppLogger.initCrashReporting();
   await EasyLocalization.ensureInitialized();
 
-  assert(EnvConfig.validateHttpsUrls(), 'Security Warning: All base URLs must use HTTPS scheme');
+  if (!EnvConfig.validateHttpsUrls()) {
+    throw StateError(
+      'Konfigurasi tidak valid: semua URL layanan harus menggunakan HTTPS.',
+    );
+  }
+
+  final pinnedHttpClient = PinnedHttpClient(
+    hostPins: EnvConfig.parseSslCertPins(),
+  );
 
   try {
     await CacheService.init();
@@ -108,31 +118,34 @@ Future<void> main() async {
         initialError: e,
         onRetry: () async {
           await CacheService.init();
-          await _initializeAppServices();
+          await _initializeAppServices(pinnedHttpClient);
         },
         onResetLocalData: () async {
           await CacheService.resetLocalDataAndReinit();
-          await _initializeAppServices();
+          await _initializeAppServices(pinnedHttpClient);
         },
-        appBuilder: _buildNormalApp,
+        appBuilder: () => _buildNormalApp(pinnedHttpClient),
       ),
     );
     return;
   }
 
-  await _initializeAppServices();
+  await _initializeAppServices(pinnedHttpClient);
 
-  runApp(_buildNormalApp());
+  runApp(_buildNormalApp(pinnedHttpClient));
 }
 
 class MainApp extends StatelessWidget {
-  const MainApp({super.key});
+  final PinnedHttpClient? httpClient;
+  const MainApp({super.key, this.httpClient});
 
   @override
   Widget build(BuildContext context) {
+    final client = httpClient ??
+        PinnedHttpClient(hostPins: EnvConfig.parseSslCertPins());
     final cacheService = CacheService();
-    final weatherService = WeatherService();
-    final locationService = LocationService();
+    final weatherService = WeatherService(httpClient: client);
+    final locationService = LocationService(client: client);
     final pestService = PestService();
     final tipsService = TipsService();
     final scheduleService = PlantingScheduleService();
@@ -178,6 +191,7 @@ class MainApp extends StatelessWidget {
           create: (_) => ChatbotRepository(
             chatbotService: ChatbotService(
               apiKey: EnvConfig.geminiApiKey,
+              httpClient: client,
             ),
             cacheService: cacheService,
           ),

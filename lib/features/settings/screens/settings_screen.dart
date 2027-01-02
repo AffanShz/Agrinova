@@ -18,6 +18,7 @@ import 'package:intl/intl.dart' as intl_pkg;
 import 'package:url_launcher/url_launcher.dart';
 import 'dart:async';
 import 'package:agrinova/core/services/app_logger.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 
 class SettingsScreen extends StatefulWidget {
   final CacheService? cacheService;
@@ -378,9 +379,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   icon: null,
                   title: 'Kebijakan Privasi & Ketentuan',
                   onTap: () async {
-                    final uri = Uri.parse('https://sites.google.com/view/agrinova-privacy/home');
-                    if (await canLaunchUrl(uri)) {
-                      await launchUrl(uri, mode: LaunchMode.externalApplication);
+                    const privacyUrl =
+                        'https://sites.google.com/view/agrinova-privacy/home';
+                    if (!SecurityValidators.isSafeExternalUrl(
+                      privacyUrl,
+                      allowedHosts: const {'sites.google.com'},
+                    )) {
+                      if (context.mounted) {
+                        AppToast.show(
+                          context,
+                          message: 'Tautan kebijakan privasi tidak valid.',
+                          type: ToastType.error,
+                        );
+                      }
+                      return;
+                    }
+                    final uri = Uri.parse(privacyUrl);
+                    try {
+                      final launched = await launchUrl(
+                        uri,
+                        mode: LaunchMode.externalApplication,
+                      );
+                      if (!launched && context.mounted) {
+                        AppToast.show(
+                          context,
+                          message: 'Tidak dapat membuka tautan kebijakan privasi.',
+                          type: ToastType.error,
+                        );
+                      }
+                    } catch (e) {
+                      AppLogger().warning(
+                        'SettingsScreen',
+                        'Failed to launch privacy policy URL',
+                        e,
+                      );
+                      if (context.mounted) {
+                        AppToast.show(
+                          context,
+                          message: 'Gagal membuka tautan kebijakan privasi.',
+                          type: ToastType.error,
+                        );
+                      }
                     }
                   },
                 ),

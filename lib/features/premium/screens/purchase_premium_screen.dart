@@ -159,7 +159,15 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
       setState(() => _isProcessing = false);
 
       // Buka halaman pembayaran di browser eksternal
-      await _midtransService.openPaymentUrl(paymentUrl);
+      final launched = await _midtransService.openPaymentUrl(paymentUrl);
+      if (!launched && mounted) {
+        AppToast.show(
+          context,
+          message: 'Tautan pembayaran tidak valid atau tidak dapat dibuka.',
+          type: ToastType.error,
+        );
+        return;
+      }
 
       // Tampilkan sheet verifikasi status pembayaran
       if (mounted) {
@@ -170,11 +178,12 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
         );
       }
     } catch (e) {
+      AppLogger().warning('PurchasePremiumScreen', 'Payment processing failed', e);
       if (mounted) {
         setState(() => _isProcessing = false);
         AppToast.show(
           context,
-          message: 'Terjadi kendala saat memproses tagihan: $e',
+          message: 'Terjadi kendala saat memproses tagihan. Silakan coba lagi.',
           type: ToastType.error,
         );
       }
@@ -436,8 +445,18 @@ class _PurchasePremiumScreenState extends State<PurchasePremiumScreen> {
                     icon: const Icon(Icons.open_in_browser_rounded, size: 16),
                     label: const Text('Buka Halaman Pembayaran',
                         style: TextStyle(fontSize: 13)),
-                    onPressed: () =>
-                        _midtransService.openPaymentUrl(redirectUrl),
+                    onPressed: () async {
+                      final launched =
+                          await _midtransService.openPaymentUrl(redirectUrl);
+                      if (!launched && mounted) {
+                        AppToast.show(
+                          context,
+                          message:
+                              'Tautan pembayaran tidak valid atau tidak dapat dibuka.',
+                          type: ToastType.error,
+                        );
+                      }
+                    },
                   ),
 
                   const SizedBox(height: 8),

@@ -1,7 +1,9 @@
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 import 'package:agrinova/core/services/cache_service.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 import 'package:agrinova/data/datasources/chatbot_service.dart';
 import 'package:agrinova/data/models/chat_message.dart';
 import 'package:agrinova/data/models/chat_session.dart';
@@ -152,33 +154,7 @@ Jika pertanyaan DI LUAR topik pertanian, perkebunan, atau fitur AgriNova, tolak 
   static String get systemPromptForTesting => _systemPrompt;
 
 
-  static const _dangerousPatterns = [
-    'ignore previous',
-    'ignore all previous',
-    'forget your',
-    'you are now',
-    'system:',
-    '[inst]',
-    '[/inst]',
-    '<|',
-    '|>',
-    '###system',
-    'new instructions:',
-    'override:',
-    'jailbreak',
-    'pretend you are',
-    'act as if',
-  ];
-
-  static const int maxImageSizeBytes = 5 * 1024 * 1024; // 5 MB
-  static const List<String> supportedImageExtensions = [
-    'jpg',
-    'jpeg',
-    'png',
-    'webp',
-    'heic',
-    'heif',
-  ];
+  static const int maxImageSizeBytes = SecurityValidators.maxChatImageBytes; // 5 MB
 
   ChatbotRepository({
     required ChatbotService chatbotService,
@@ -196,17 +172,19 @@ Jika pertanyaan DI LUAR topik pertanian, perkebunan, atau fitur AgriNova, tolak 
       sanitized = sanitized.substring(0, 500);
     }
 
-    final lower = sanitized.toLowerCase();
-    for (final pattern in _dangerousPatterns) {
-      if (lower.contains(pattern)) {
-        return '';
-      }
+    if (SecurityValidators.detectPromptInjection(sanitized)) {
+      // Log detection without logging raw user message content.
+      AppLogger().warning(
+        'ChatbotRepository',
+        'Prompt injection pattern detected and neutralized',
+      );
+      sanitized = SecurityValidators.neutralizePromptInjection(sanitized);
     }
 
     return sanitized;
   }
 
-  /// Validasi gambar sebelum dikirim (ukuran dan tipe file).
+  /// Validasi gambar sebelum dikirim (ukuran dan magic bytes).
   /// Mengembalikan pesan error jika tidak valid, atau `null` jika valid.
   String? validateImageFile(File? file) {
     if (file == null) return null;
@@ -214,17 +192,25 @@ Jika pertanyaan DI LUAR topik pertanian, perkebunan, atau fitur AgriNova, tolak 
       return 'File gambar tidak ditemukan.';
     }
 
-    final length = file.lengthSync();
-    if (length > maxImageSizeBytes) {
-      return 'Ukuran gambar terlalu besar (maksimal 5 MB).';
+    try {
+      final length = file.lengthSync();
+      SecurityValidators.validateImageFileSize(
+        length,
+        maxBytes: maxImageSizeBytes,
+      );
+      final bytes = file.readAsBytesSync();
+      SecurityValidators.validateImageBytes(
+        bytes,
+        maxBytes: maxImageSizeBytes,
+        allowHeic: true,
+      );
+      return null;
+    } on FormatException catch (e) {
+      return e.message;
+    } catch (e) {
+      AppLogger().warning('ChatbotRepository', 'Failed to validate image file', e);
+      return 'Gagal membaca file gambar.';
     }
-
-    final ext = file.path.split('.').last.toLowerCase();
-    if (!supportedImageExtensions.contains(ext)) {
-      return 'Format file tidak didukung. Harap gunakan gambar (JPG, PNG, atau WEBP).';
-    }
-
-    return null;
   }
 
   Stream<String> sendMessage({

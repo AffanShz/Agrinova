@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -140,8 +141,13 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         recommendedDrugs: drugResult.drugs,
         drugCatalogLoadFailed: drugResult.loadFailed,
       ));
+    } on FormatException catch (e) {
+      AppLogger().warning('ScannerBloc', 'LocalOnnx image validation failed', e);
+      emit(ScannerError(e.message));
     } catch (e) {
-      emit(ScannerError('Gagal menjalankan model lokal: ${e.toString()}'));
+      AppLogger().warning('ScannerBloc', 'LocalOnnx inference failed', e);
+      emit(const ScannerError(
+          'Gagal menjalankan model lokal. Pastikan gambar valid lalu coba lagi.'));
     }
   }
 
@@ -255,10 +261,26 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         drugCatalogLoadFailed: drugResult.loadFailed,
         diseaseCode: isUncertain ? null : diseaseCode,
       ));
+    } on FormatException catch (e) {
+      AppLogger().warning('ScannerBloc', 'AutoDetect image validation failed', e);
+      emit(ScannerError(e.message));
+    } on TimeoutException catch (e) {
+      AppLogger().warning('ScannerBloc', 'AutoDetect timeout', e);
+      emit(const ScannerError(
+          'Analisis gambar melebihi batas waktu. Silakan coba lagi.'));
     } catch (e) {
       AppLogger().warning('ScannerBloc', 'ScannerBloc error', e);
-      emit(const ScannerError(
-          'Gambar tidak terdeteksi sebagai tanaman. Silakan foto ulang tanaman atau daun dengan jelas.'));
+      final msg = e.toString().toLowerCase();
+      if (msg.contains('koneksi internet') || msg.contains('socket')) {
+        emit(const ScannerError(
+            'Tidak ada koneksi internet. Periksa jaringan Anda lalu coba lagi.'));
+      } else if (msg.contains('429') || msg.contains('terlalu banyak')) {
+        emit(const ScannerError(
+            'Terlalu banyak permintaan ke server AI. Silakan coba lagi nanti.'));
+      } else {
+        emit(const ScannerError(
+            'Gagal menganalisis gambar tanaman. Silakan foto ulang tanaman atau daun dengan jelas.'));
+      }
     }
   }
 
@@ -276,7 +298,9 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
       emit(ScannerImagePicked(image.path));
       return image.path;
     } catch (e) {
-      emit(ScannerError('Gagal mengambil gambar: $e'));
+      AppLogger().warning('ScannerBloc', 'Pick image failed', e);
+      emit(const ScannerError(
+          'Gagal mengambil gambar. Periksa izin kamera atau galeri.'));
       return null;
     }
   }
@@ -301,9 +325,13 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         }
         cloudImageUrl = await _pestService.uploadImage(imagePath);
         AppLogger().debug('ScannerBloc', 'PestScanner: Image uploaded to $cloudImageUrl');
+      } on FormatException {
+        rethrow;
       } catch (e) {
         if (plantType == 'Tomat') {
-          throw Exception('Gagal mengunggah gambar ke cloud storage: $e');
+          AppLogger().warning('ScannerBloc', 'Upload image failed for Tomat', e);
+          throw Exception(
+              'Gagal mengunggah gambar untuk analisis. Periksa koneksi internet lalu coba lagi.');
         }
         AppLogger().warning(
           'ScannerBloc',
@@ -375,8 +403,29 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         recommendedDrugs: drugResult.drugs,
         drugCatalogLoadFailed: drugResult.loadFailed,
       ));
+    } on FormatException catch (e) {
+      AppLogger().warning('ScannerBloc', 'Disease analysis image validation failed', e);
+      emit(ScannerError(e.message));
+    } on TimeoutException catch (e) {
+      AppLogger().warning('ScannerBloc', 'Disease analysis timeout', e);
+      emit(const ScannerError(
+          'Koneksi timeout. Server mungkin sedang inisialisasi, silakan coba lagi.'));
     } catch (e) {
-      emit(ScannerError('Terjadi kesalahan saat analisis: ${e.toString()}'));
+      AppLogger().warning('ScannerBloc', 'Disease analysis failed', e);
+      final msg = e.toString().toLowerCase();
+      if (msg.contains('timeout') || msg.contains('batas waktu')) {
+        emit(const ScannerError(
+            'Koneksi timeout. Server mungkin sedang inisialisasi, silakan coba lagi.'));
+      } else if (msg.contains('koneksi internet') || msg.contains('socket')) {
+        emit(const ScannerError(
+            'Masalah koneksi internet. Silakan periksa jaringan Anda.'));
+      } else if (msg.contains('429') || msg.contains('terlalu banyak')) {
+        emit(const ScannerError(
+            'Terlalu banyak permintaan ke server AI. Silakan coba lagi nanti.'));
+      } else {
+        emit(const ScannerError(
+            'Terjadi kesalahan saat menganalisis gambar. Silakan coba lagi.'));
+      }
     }
   }
 

@@ -14,6 +14,7 @@ import 'package:agrinova/features/calendar/bloc/calendar_bloc.dart';
 import 'package:agrinova/features/calendar/screens/calendar_screen.dart';
 import 'package:agrinova/features/chatbot/bloc/chatbot_bloc.dart';
 import 'package:agrinova/core/services/app_logger.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 import 'package:agrinova/features/drugs/screens/drug_screen.dart';
 import 'package:agrinova/features/scanner/screens/scanner_screen.dart';
 import 'package:agrinova/features/weather/screens/weather_detail_screen.dart';
@@ -180,10 +181,11 @@ class _CalendarConfirmationCardWidgetState
         });
       }
     } catch (e) {
+      AppLogger().warning('ChatBubble', 'Failed to save proposed schedule', e);
       if (mounted) {
         setState(() {
           _isSaving = false;
-          _errorMessage = 'Gagal menyimpan jadwal: $e';
+          _errorMessage = 'Gagal menyimpan jadwal. Silakan coba lagi.';
         });
       }
     }
@@ -856,7 +858,16 @@ class ChatBubble extends StatelessWidget {
       final jsonStr = match.group(1);
       if (jsonStr != null) {
         try {
-          return jsonDecode(jsonStr) as Map<String, dynamic>;
+          final parsed = jsonDecode(jsonStr);
+          if (parsed is Map<String, dynamic> &&
+              SecurityValidators.validateCalendarActionProposal(parsed)) {
+            return parsed;
+          }
+          AppLogger().warning(
+            'ChatBubble',
+            'Rejected invalid calendar schedule proposal payload',
+          );
+          return null;
         } catch (e) {
           AppLogger().warning('ChatBubble', 'Error parsing propose action json', e);
         }
@@ -872,7 +883,16 @@ class ChatBubble extends StatelessWidget {
       final jsonStr = match.group(1);
       if (jsonStr != null) {
         try {
-          return jsonDecode(jsonStr) as Map<String, dynamic>;
+          final parsed = jsonDecode(jsonStr);
+          if (parsed is Map<String, dynamic> &&
+              SecurityValidators.validateCalendarActionProposal(parsed)) {
+            return parsed;
+          }
+          AppLogger().warning(
+            'ChatBubble',
+            'Rejected invalid raw calendar schedule proposal payload',
+          );
+          return null;
         } catch (e) {
           AppLogger().warning('ChatBubble', 'Error parsing raw propose action json', e);
         }

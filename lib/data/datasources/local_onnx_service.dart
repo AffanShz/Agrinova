@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'package:image/image.dart' as img;
 import 'package:onnxruntime/onnxruntime.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 
 class LocalOnnxService {
   OrtSession? _session;
@@ -44,13 +45,28 @@ class LocalOnnxService {
   /// Mengembalikan Map yang memiliki struktur persis seperti API Cloud:
   /// { 'label': 'Tomato_...', 'confidence': 0.0 - 1.0 }
   Future<Map<String, dynamic>> predictTomatoLocal(File imageFile) async {
+    if (!await imageFile.exists()) {
+      throw const FormatException('File gambar tidak ditemukan.');
+    }
+    final fileLength = await imageFile.length();
+    SecurityValidators.validateImageFileSize(
+      fileLength,
+      maxBytes: SecurityValidators.defaultMaxImageBytes,
+    );
+
+    final imageBytes = await imageFile.readAsBytes();
+    SecurityValidators.validateImageBytes(
+      imageBytes,
+      maxBytes: SecurityValidators.defaultMaxImageBytes,
+      allowHeic: false,
+    );
+
     await init();
 
     if (_session == null) {
       throw Exception('Gagal menginisialisasi model lokal');
     }
 
-    final imageBytes = await imageFile.readAsBytes();
     img.Image? decodedImage = img.decodeImage(imageBytes);
 
     if (decodedImage == null) {
