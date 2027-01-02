@@ -7,11 +7,8 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:agrinova/core/constants/colors.dart';
 
 import 'package:agrinova/features/calendar/bloc/calendar_bloc.dart';
-import 'package:agrinova/core/services/notification_service.dart';
-import 'package:agrinova/core/services/notification_scheduler.dart';
 import 'package:agrinova/core/constants/monthly_activities.dart';
 import 'package:agrinova/features/calendar/widgets/add_schedule_sheet.dart';
-import 'package:agrinova/core/services/app_logger.dart';
 
 // ==========================================
 // 1. WIDGET PICKER JAM DENGAN TOMBOL
@@ -30,46 +27,6 @@ class CalendarScreen extends StatefulWidget {
 
 class _CalendarScreenState extends State<CalendarScreen> {
   final CalendarFormat _calendarFormat = CalendarFormat.month;
-  bool _hasRescheduledNotifications = false;
-
-  /// Reschedule notifications for all existing schedules
-  Future<void> _rescheduleAllNotifications(
-      List<Map<String, dynamic>> schedules) async {
-    if (_hasRescheduledNotifications) return;
-    _hasRescheduledNotifications = true;
-
-    AppLogger().debug(
-      'CalendarScreen',
-      'Rescheduling notifications for ${schedules.length} existing schedules...',
-    );
-
-    for (final schedule in schedules) {
-      try {
-        final id = schedule['id'] as int;
-        final name = schedule['nama_tanaman'] as String;
-        final dateTimeStr = schedule['tanggal_tanam'] as String;
-        final dateTime = DateTime.parse(dateTimeStr);
-
-        // Only reschedule for future events
-        if (dateTime.isAfter(DateTime.now())) {
-          final time = TimeOfDay(hour: dateTime.hour, minute: dateTime.minute);
-          await _scheduleNotifications(id, name, dateTime, time);
-        } else {
-          AppLogger().debug(
-            'CalendarScreen',
-            'Skipping past schedule: $name (ID: $id)',
-          );
-        }
-      } catch (e) {
-        AppLogger().warning('CalendarScreen', 'Error rescheduling', e);
-      }
-    }
-
-    AppLogger().debug('CalendarScreen', 'Notification rescheduling complete');
-
-    // Print all pending notifications for debugging
-    await NotificationService().printPendingNotifications();
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -83,7 +40,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
         child: const Icon(Icons.add, color: Colors.white),
       ),
       body: BlocConsumer<CalendarBloc, CalendarState>(
-        listener: (context, state) async {
+        listener: (context, state) {
           if (state is CalendarOperationSuccess) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -93,23 +50,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
             );
           }
 
-          // Auto-reschedule notifications for existing schedules when loaded
-          if (state is CalendarLoaded) {
-            _rescheduleAllNotifications(state.schedules);
-          }
-
-          // Handle notification scheduling when new schedule is added
           if (state is CalendarScheduleAdded) {
-            final time = TimeOfDay(
-              hour: state.tanggalTanam.hour,
-              minute: state.tanggalTanam.minute,
-            );
-            _scheduleNotifications(
-              state.newScheduleId,
-              state.namaTanaman,
-              state.tanggalTanam,
-              time,
-            );
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text('calendar.add_success'.tr()),
@@ -117,23 +58,6 @@ class _CalendarScreenState extends State<CalendarScreen> {
               ),
             );
           } else if (state is CalendarScheduleUpdated) {
-            final time = TimeOfDay(
-              hour: state.tanggalTanam.hour,
-              minute: state.tanggalTanam.minute,
-            );
-            // Cancel old notifications first (id*10+0, +1, +2)
-            final scheduler = NotificationScheduler();
-            await scheduler.cancelCalendarReminders(state.scheduleId);
-            if (!context.mounted) return;
-
-            // Schedule new notifications
-            _scheduleNotifications(
-              state.scheduleId,
-              state.namaTanaman,
-              state.tanggalTanam,
-              time,
-            );
-
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text('calendar.update_success'.tr()),
@@ -355,7 +279,7 @@ class _CalendarScreenState extends State<CalendarScreen> {
 
         String timeString = '-';
         try {
-          final dt = DateTime.parse(event['tanggal_tanam']);
+          final dt = DateTime.parse(event['tanggal_tanam']).toLocal();
           timeString = DateFormat('HH:mm').format(dt);
         } catch (_) {}
 
@@ -563,17 +487,11 @@ class _CalendarScreenState extends State<CalendarScreen> {
               onPressed: () => Navigator.pop(ctx),
               child: Text('common.cancel'.tr())),
           ElevatedButton(
-            onPressed: () async {
+            onPressed: () {
               Navigator.pop(ctx);
 
-              // Delete via BLoC
+              // Delete via BLoC (rekonsiliasi notifikasi ditangani di CalendarRepository)
               context.read<CalendarBloc>().add(DeleteSchedule(id: id));
-
-              // Cancel notifications
-              final notif = NotificationService();
-              await notif.cancelNotification(id * 10 + 0);
-              await notif.cancelNotification(id * 10 + 1);
-              await notif.cancelNotification(id * 10 + 2);
             },
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
             child: Text('common.delete'.tr(),
@@ -604,80 +522,5 @@ class _CalendarScreenState extends State<CalendarScreen> {
       event: event,
       initialDate: initialDate,
     );
-  }
-
-
-  Future<void> _scheduleNotifications(
-    int scheduleId,
-    String plantName,
-    DateTime dateTime,
-    TimeOfDay time,
-  ) async {
-    try {
-      final notif = NotificationService();
-      // Ensure notification service is initialized (critical for release builds)
-      await notif.init();
-
-      final timeFormatted =
-          '${time.hour}:${time.minute.toString().padLeft(2, '0')}';
-
-      AppLogger().debug(
-        'CalendarScreen',
-        'Scheduling notifications for: $plantName at $dateTime (ID: $scheduleId)',
-      );
-
-      // 1. Notifikasi tepat waktu
-      final atTimeDate = dateTime;
-      AppLogger().debug('CalendarScreen', 'At time: $atTimeDate');
-      if (atTimeDate.isAfter(DateTime.now())) {
-        await notif.scheduleNotification(
-          id: 100000 + scheduleId * 10 + 0,
-          title: '🌱 Waktunya: $plantName',
-          body: 'Sekarang saatnya kegiatan $plantName.',
-          scheduledDate: atTimeDate,
-        );
-        AppLogger().debug('CalendarScreen', 'At-time notification scheduled');
-      } else {
-        AppLogger().debug('CalendarScreen', 'At-time skipped (already passed)');
-      }
-
-      // 2. Notifikasi 1 hari (24 jam) sebelum
-      final oneDayBefore = dateTime.subtract(const Duration(days: 1));
-      AppLogger().debug('CalendarScreen', '1 day before: $oneDayBefore');
-      if (oneDayBefore.isAfter(DateTime.now())) {
-        await notif.scheduleNotification(
-          id: 100000 + scheduleId * 10 + 1,
-          title: '📅 Pengingat Besok',
-          body: 'Besok jam $timeFormatted ada kegiatan: $plantName',
-          scheduledDate: oneDayBefore,
-        );
-        AppLogger().debug('CalendarScreen', '1-day-before notification scheduled');
-      } else {
-        AppLogger().debug('CalendarScreen', '1-day-before skipped (already passed)');
-      }
-
-      // 3. Notifikasi 1 jam sebelum
-      final oneHourBefore = dateTime.subtract(const Duration(hours: 1));
-      AppLogger().debug('CalendarScreen', '1 hour before: $oneHourBefore');
-      if (oneHourBefore.isAfter(DateTime.now())) {
-        await notif.scheduleNotification(
-          id: 100000 + scheduleId * 10 + 2,
-          title: '⏰ 1 Jam Lagi!',
-          body: '1 jam lagi jam $timeFormatted ada kegiatan: $plantName',
-          scheduledDate: oneHourBefore,
-        );
-        AppLogger().debug('CalendarScreen', '1-hour-before notification scheduled');
-      } else {
-        AppLogger().debug('CalendarScreen', '1-hour-before skipped (already passed)');
-      }
-
-      AppLogger().debug(
-        'CalendarScreen',
-        'Notification scheduling complete for: $plantName',
-      );
-    } catch (e) {
-      AppLogger().warning('CalendarScreen', 'Error scheduling notifications', e);
-      // Don't rethrow - we don't want notification failures to crash the app
-    }
   }
 }

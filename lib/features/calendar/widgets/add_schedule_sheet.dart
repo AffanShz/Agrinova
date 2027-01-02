@@ -4,9 +4,6 @@ import 'package:agrinova/core/constants/colors.dart';
 import 'package:agrinova/features/calendar/bloc/calendar_bloc.dart';
 import 'package:agrinova/widgets/scale_on_press.dart';
 import 'package:agrinova/widgets/app_toast.dart';
-import 'package:agrinova/core/services/notification_service.dart';
-import 'package:agrinova/core/services/notification_scheduler.dart';
-import 'package:agrinova/core/services/app_logger.dart';
 
 /// Bottom Sheet modern dan ergonomis untuk Menambah atau Mengubah Jadwal Tanam
 /// Mengikuti prinsip antislop: tipografi terstruktur, target sentuh optimal,
@@ -133,7 +130,7 @@ class _AddScheduleSheetState extends State<AddScheduleSheet> {
       final dateStr = widget.event!['tanggal_tanam'];
       if (dateStr is String) {
         try {
-          final dt = DateTime.parse(dateStr);
+          final dt = DateTime.parse(dateStr).toLocal();
           _selectedDate = DateTime(dt.year, dt.month, dt.day);
           _selectedTime = TimeOfDay(hour: dt.hour, minute: dt.minute);
         } catch (_) {}
@@ -272,19 +269,6 @@ class _AddScheduleSheetState extends State<AddScheduleSheet> {
           ),
         );
 
-        // Cancel notifikasi lama & buat yang baru jika di masa depan
-        final scheduler = NotificationScheduler();
-        await scheduler.cancelCalendarReminders(scheduleId);
-
-        if (finalDateTime.isAfter(DateTime.now())) {
-          await _scheduleNotifications(
-            scheduleId,
-            name,
-            finalDateTime,
-            _selectedTime,
-          );
-        }
-
         if (mounted) {
           AppToast.show(
             context,
@@ -325,55 +309,6 @@ class _AddScheduleSheetState extends State<AddScheduleSheet> {
           icon: Icons.error_outline,
         );
       }
-    }
-  }
-
-  Future<void> _scheduleNotifications(
-    int scheduleId,
-    String plantName,
-    DateTime dateTime,
-    TimeOfDay time,
-  ) async {
-    try {
-      final notif = NotificationService();
-      await notif.init();
-
-      final timeFormatted =
-          '${time.hour.toString().padLeft(2, '0')}:${time.minute.toString().padLeft(2, '0')}';
-
-      // 1. Notifikasi tepat waktu
-      if (dateTime.isAfter(DateTime.now())) {
-        await notif.scheduleNotification(
-          id: 100000 + scheduleId * 10 + 0,
-          title: '🌱 Waktunya: $plantName',
-          body: 'Sekarang saatnya kegiatan $plantName.',
-          scheduledDate: dateTime,
-        );
-      }
-
-      // 2. Notifikasi H-1
-      final oneDayBefore = dateTime.subtract(const Duration(days: 1));
-      if (oneDayBefore.isAfter(DateTime.now())) {
-        await notif.scheduleNotification(
-          id: 100000 + scheduleId * 10 + 1,
-          title: '📅 Pengingat Besok',
-          body: 'Besok jam $timeFormatted ada kegiatan: $plantName',
-          scheduledDate: oneDayBefore,
-        );
-      }
-
-      // 3. Notifikasi 1 jam sebelum
-      final oneHourBefore = dateTime.subtract(const Duration(hours: 1));
-      if (oneHourBefore.isAfter(DateTime.now())) {
-        await notif.scheduleNotification(
-          id: 100000 + scheduleId * 10 + 2,
-          title: '⏰ 1 Jam Lagi!',
-          body: '1 jam lagi jam $timeFormatted ada kegiatan: $plantName',
-          scheduledDate: oneHourBefore,
-        );
-      }
-    } catch (e) {
-      AppLogger().warning('AddScheduleSheet', 'Notification scheduling error', e);
     }
   }
 

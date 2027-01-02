@@ -788,7 +788,13 @@ class CacheService {
 
   /// Clear all cached data on logout (OWASP MASVS-AUTH-1 / MASWE-0037).
   /// Subscription status is re-synced from Supabase upon next login.
-  Future<void> clearAllCache() async {
+  ///
+  /// Jika [preserveOtherUsersPendingSchedulesForUserId] diberikan, entri
+  /// `plantingSchedule` yang berstatus pending milik akun lain tetap disimpan
+  /// secara lokal dan tidak dihapus.
+  Future<void> clearAllCache({
+    String? preserveOtherUsersPendingSchedulesForUserId,
+  }) async {
     _subscriptionExpiryTimer?.cancel();
     _subscriptionExpiryTimer = null;
     await _weatherBox.clear();
@@ -796,7 +802,36 @@ class CacheService {
     await _pestsBox.clear();
     await _drugsBox.clear();
     await _locationBox.clear();
-    await Hive.box(_plantingScheduleBoxName).clear();
+
+    final scheduleBox = Hive.box(_plantingScheduleBoxName);
+    final explicitUserId = preserveOtherUsersPendingSchedulesForUserId?.trim();
+    final lastUserId = _settingsBox.get('lastScheduleUserId')?.toString().trim();
+    final effectiveUserId = (explicitUserId != null && explicitUserId.isNotEmpty)
+        ? explicitUserId
+        : (lastUserId != null && lastUserId.isNotEmpty ? lastUserId : null);
+
+    final keysToDelete = <dynamic>[];
+    for (final entry in scheduleBox.toMap().entries) {
+      final raw = entry.value;
+      if (raw is! Map) {
+        keysToDelete.add(entry.key);
+        continue;
+      }
+      final owner = raw['owner_user_id']?.toString().trim();
+      final state = raw['sync_state']?.toString();
+      final hasOwner = owner != null && owner.isNotEmpty;
+      final isPending = state == 'pending_upsert' || state == 'pending_delete';
+      final isPendingOtherUser = hasOwner &&
+          isPending &&
+          (effectiveUserId == null || owner != effectiveUserId);
+      if (!isPendingOtherUser) {
+        keysToDelete.add(entry.key);
+      }
+    }
+    for (final key in keysToDelete) {
+      await scheduleBox.delete(key);
+    }
+
     await _notificationHistoryBox.clear();
     await _chatSessionsBox.clear();
     await _settingsBox.clear();

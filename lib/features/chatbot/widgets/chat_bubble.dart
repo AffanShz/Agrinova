@@ -198,7 +198,7 @@ class _CalendarConfirmationCardWidgetState
 
   String _formatDate(String? rawDate) {
     if (rawDate == null || rawDate.isEmpty) return '-';
-    final parsed = DateTime.tryParse(rawDate);
+    final parsed = DateTime.tryParse(rawDate)?.toLocal();
     if (parsed == null) return rawDate;
     if (parsed.hour != 0 || parsed.minute != 0) {
       return '${DateFormat('d MMM yyyy, HH:mm', 'id').format(parsed)} WIB';
