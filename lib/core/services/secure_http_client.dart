@@ -484,9 +484,13 @@ class SecureHttpClient extends http.BaseClient {
     var sourceDone = false;
     var aborted = false;
 
-    void cancelTimers() {
+    void cancelIdleTimer() {
       idleTimer?.cancel();
       idleTimer = null;
+    }
+
+    void cancelTimers() {
+      cancelIdleTimer();
       totalTimer?.cancel();
       totalTimer = null;
     }
@@ -543,7 +547,9 @@ class SecureHttpClient extends http.BaseClient {
         subscription = source.listen(
           (chunk) {
             if (controller.isClosed) return;
-            resetIdleTimer();
+            if (!controller.isPaused) {
+              resetIdleTimer();
+            }
             controller.add(chunk);
           },
           onError: (Object error, StackTrace stackTrace) {
@@ -565,10 +571,14 @@ class SecureHttpClient extends http.BaseClient {
         );
       },
       onPause: () {
+        cancelIdleTimer();
         subscription?.pause();
       },
       onResume: () {
         subscription?.resume();
+        if (!sourceDone && !controller.isClosed && !controller.isPaused) {
+          resetIdleTimer();
+        }
       },
       onCancel: () {
         cancelTimers();

@@ -68,8 +68,23 @@ void main() {
 
   setUpAll(() async {
     certDir = await Directory.systemTemp.createTemp('agrinova_tls_test_');
-    final keyPath = '${certDir.path}/key.pem';
-    final certPath = '${certDir.path}/cert.pem';
+    final sep = Platform.pathSeparator;
+    final configPath = '${certDir.path}${sep}openssl.cnf';
+    final keyPath = '${certDir.path}${sep}key.pem';
+    final certPath = '${certDir.path}${sep}cert.pem';
+
+    await File(configPath).writeAsString('''
+[req]
+distinguished_name = req_distinguished_name
+x509_extensions = v3_req
+prompt = no
+
+[req_distinguished_name]
+CN = 127.0.0.1
+
+[v3_req]
+subjectAltName = IP:127.0.0.1, DNS:localhost
+''');
 
     final result = await Process.run('openssl', [
       'req',
@@ -83,10 +98,10 @@ void main() {
       '-days',
       '1',
       '-nodes',
-      '-subj',
-      '/CN=127.0.0.1',
-      '-addext',
-      'subjectAltName=IP:127.0.0.1,DNS:localhost',
+      '-config',
+      configPath,
+      '-extensions',
+      'v3_req',
     ]);
     if (result.exitCode != 0) {
       fail('Failed to generate ephemeral TLS cert with openssl: ${result.stderr}');
@@ -688,6 +703,86 @@ void main() {
         expect((caughtTls as http.ClientException).uri, isNull);
         expect(caughtTls.toString(), isNot(contains('TOP_SECRET_KEY_999')));
         expect(caughtTls.toString(), isNot(contains('secret-host.example.com')));
+      },
+    );
+
+    test(
+      'Pausing response stream longer than responseBodyIdleTimeout does not trigger false timeout and completes on resume',
+      () async {
+        final allowSecondChunk = Completer<void>();
+        final server = await HttpServer.bindSecure(
+          InternetAddress.loopbackIPv4,
+          0,
+          serverSecurityContext,
+        );
+        addTearDown(() => server.close(force: true));
+
+        server.listen((HttpRequest req) async {
+          req.response.statusCode = HttpStatus.ok;
+          req.response.bufferOutput = false;
+          req.response.write('part-1');
+          await req.response.flush();
+
+          await allowSecondChunk.future;
+          req.response.write('-part-2');
+          await req.response.flush();
+          await req.response.close();
+        });
+
+        final ioClient = createLocalhostIoClient();
+        addTearDown(() => ioClient.close(force: true));
+
+        final secureClient = SecureHttpClient(
+          httpClient: ioClient,
+          responseBodyIdleTimeout: const Duration(milliseconds: 80),
+        );
+        addTearDown(secureClient.close);
+
+        final streamed = await secureClient.send(
+          http.Request(
+            'GET',
+            Uri.parse('https://127.0.0.1:${server.port}/pausable-stream'),
+          ),
+        );
+
+        final received = StringBuffer();
+        final errors = <Object>[];
+        final firstChunk = Completer<void>();
+        final done = Completer<void>();
+
+        late StreamSubscription<List<int>> sub;
+        sub = streamed.stream.listen(
+          (chunk) {
+            received.write(utf8.decode(chunk));
+            if (!firstChunk.isCompleted) {
+              firstChunk.complete();
+            }
+          },
+          onError: (Object error) {
+            errors.add(error);
+          },
+          onDone: () {
+            if (!done.isCompleted) {
+              done.complete();
+            }
+          },
+        );
+        addTearDown(sub.cancel);
+
+        await firstChunk.future.timeout(const Duration(seconds: 2));
+
+        // Pause downstream listener for longer than responseBodyIdleTimeout (80ms)
+        sub.pause();
+        await Future<void>.delayed(const Duration(milliseconds: 180));
+        expect(errors, isEmpty);
+
+        // Resume and let server send the remaining chunk
+        sub.resume();
+        allowSecondChunk.complete();
+
+        await done.future.timeout(const Duration(seconds: 2));
+        expect(errors, isEmpty);
+        expect(received.toString(), equals('part-1-part-2'));
       },
     );
   });
