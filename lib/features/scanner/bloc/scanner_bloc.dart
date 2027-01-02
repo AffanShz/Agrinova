@@ -13,10 +13,11 @@ import 'scanner_state.dart';
 import 'package:agrinova/core/services/app_logger.dart';
 
 class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
-  final ImagePicker _picker = ImagePicker();
-  final PestScannerService _scannerService = PestScannerService();
-  final PestService _pestService = PestService();
-  final LocalOnnxService _localOnnxService = LocalOnnxService();
+  final ImagePicker _picker;
+  final PestScannerService _scannerService;
+  final bool _ownsScannerService;
+  final PestService _pestService;
+  final LocalOnnxService _localOnnxService;
   final DrugRepository _drugRepository;
 
   /// Hanya 3 jenis tanaman yang didukung model penyakit.
@@ -24,14 +25,32 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
 
   String _currentPlantType = 'Tomat';
 
-  ScannerBloc({DrugRepository? drugRepository})
-      : _drugRepository = drugRepository ?? DrugRepository(),
+  ScannerBloc({
+    DrugRepository? drugRepository,
+    PestScannerService? scannerService,
+    PestService? pestService,
+    LocalOnnxService? localOnnxService,
+    ImagePicker? picker,
+  })  : _picker = picker ?? ImagePicker(),
+        _ownsScannerService = scannerService == null,
+        _scannerService = scannerService ?? PestScannerService(),
+        _pestService = pestService ?? PestService(),
+        _localOnnxService = localOnnxService ?? LocalOnnxService(),
+        _drugRepository = drugRepository ?? DrugRepository(),
         super(const ScannerInitial()) {
     on<ScanWithSelectedPlant>(_onScanWithSelectedPlant);
     on<ScanWithAutoDetect>(_onScanWithAutoDetect);
     on<ScanWithLocalOnnx>(_onScanWithLocalOnnx);
     on<ResetScanner>(_onResetScanner);
     on<SetPlantType>(_onSetPlantType);
+  }
+
+  @override
+  Future<void> close() {
+    if (_ownsScannerService) {
+      _scannerService.dispose();
+    }
+    return super.close();
   }
 
   void _onSetPlantType(SetPlantType event, Emitter<ScannerState> emit) {
@@ -198,8 +217,19 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
 
       // Upload gambar ke cloud storage (hanya untuk histori)
       String cloudImageUrl = '';
+      String? historySaveNotice;
       try {
         cloudImageUrl = await _pestService.uploadImage(imagePath);
+      } on FormatException catch (e) {
+        AppLogger().warning(
+          'ScannerBloc',
+          'PestScanner: Upload image for history skipped due to format validation',
+          e,
+        );
+        final lowerMsg = e.message.toLowerCase();
+        historySaveNotice = lowerMsg.contains('heic') || lowerMsg.contains('heif')
+            ? 'Hasil scan berhasil, namun foto berformat HEIC tidak dapat diunggah/disimpan ke riwayat. Gunakan format JPG, PNG, atau WEBP untuk menyimpan riwayat.'
+            : 'Hasil scan berhasil, namun gambar tidak dapat disimpan ke riwayat (${e.message}).';
       } catch (e) {
         AppLogger().warning(
           'ScannerBloc',
@@ -237,7 +267,12 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
             );
 
       // Simpan histori
-      final userId = Supabase.instance.client.auth.currentUser?.id;
+      String? userId;
+      try {
+        userId = Supabase.instance.client.auth.currentUser?.id;
+      } catch (_) {
+        userId = null;
+      }
       if (cloudImageUrl.isNotEmpty && userId != null) {
         await _pestService.savePredictionHistory({
           'user_id': userId,
@@ -260,6 +295,7 @@ class ScannerBloc extends Bloc<ScannerEvent, ScannerState> {
         recommendedDrugs: drugResult.drugs,
         drugCatalogLoadFailed: drugResult.loadFailed,
         diseaseCode: isUncertain ? null : diseaseCode,
+        historySaveNotice: historySaveNotice,
       ));
     } on FormatException catch (e) {
       AppLogger().warning('ScannerBloc', 'AutoDetect image validation failed', e);

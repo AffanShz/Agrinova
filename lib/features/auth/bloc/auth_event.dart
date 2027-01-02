@@ -42,3 +42,20 @@ class AuthResetPasswordRequested extends AuthEvent {
 }
 
 class AuthSignOutRequested extends AuthEvent {}
+
+class AuthSignInCancelled extends AuthEvent {
+  const AuthSignInCancelled();
+}
+
+class _AuthLateSignInCompleted extends AuthEvent {
+  final int attemptId;
+  final String email;
+
+  const _AuthLateSignInCompleted({
+    required this.attemptId,
+    required this.email,
+  });
+
+  @override
+  List<Object?> get props => [attemptId, email];
+}

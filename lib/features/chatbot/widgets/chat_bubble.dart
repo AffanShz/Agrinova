@@ -848,90 +848,161 @@ class ChatBubble extends StatelessWidget {
     );
   }
 
-  Map<String, dynamic>? _extractProposeActionData(String content) {
-    final regex = RegExp(
-      r'\[PROPOSE_ACTION:\s*CREATE_CALENDAR_SCHEDULE\]\s*```(?:json)?\s*(\{.*?\})\s*```',
-      dotAll: true,
-    );
-    var match = regex.firstMatch(content);
-    if (match != null) {
-      final jsonStr = match.group(1);
-      if (jsonStr != null) {
-        try {
-          final parsed = jsonDecode(jsonStr);
-          if (parsed is Map<String, dynamic> &&
-              SecurityValidators.validateCalendarActionProposal(parsed)) {
-            return parsed;
-          }
-          AppLogger().warning(
-            'ChatBubble',
-            'Rejected invalid calendar schedule proposal payload',
-          );
-          return null;
-        } catch (e) {
-          AppLogger().warning('ChatBubble', 'Error parsing propose action json', e);
-        }
-      }
+  /// Extracts a balanced JSON object `{ ... }` starting at the first `{` after
+  /// optional whitespace from [searchFrom], respecting JSON string literals
+  /// and backslash escapes. Returns `(json, endIndex)` or `null`.
+  @visibleForTesting
+  static ({String json, int endIndex})? extractBalancedJsonObject(
+    String text,
+    int searchFrom,
+  ) {
+    var index = searchFrom;
+    while (index < text.length && _isWhitespace(text.codeUnitAt(index))) {
+      index++;
+    }
+    if (index >= text.length || text.codeUnitAt(index) != 0x7B /* { */) {
+      return null;
     }
 
-    final rawRegex = RegExp(
-      r'\[PROPOSE_ACTION:\s*CREATE_CALENDAR_SCHEDULE\]\s*(\{.*?\})',
-      dotAll: true,
-    );
-    match = rawRegex.firstMatch(content);
-    if (match != null) {
-      final jsonStr = match.group(1);
-      if (jsonStr != null) {
-        try {
-          final parsed = jsonDecode(jsonStr);
-          if (parsed is Map<String, dynamic> &&
-              SecurityValidators.validateCalendarActionProposal(parsed)) {
-            return parsed;
+    final start = index;
+    var depth = 0;
+    var inString = false;
+    var escaped = false;
+
+    for (var i = start; i < text.length; i++) {
+      final code = text.codeUnitAt(i);
+      if (inString) {
+        if (escaped) {
+          escaped = false;
+        } else if (code == 0x5C /* \ */) {
+          escaped = true;
+        } else if (code == 0x22 /* " */) {
+          inString = false;
+        }
+      } else {
+        if (code == 0x22 /* " */) {
+          inString = true;
+        } else if (code == 0x7B /* { */) {
+          depth++;
+        } else if (code == 0x7D /* } */) {
+          depth--;
+          if (depth == 0) {
+            return (json: text.substring(start, i + 1), endIndex: i + 1);
           }
-          AppLogger().warning(
-            'ChatBubble',
-            'Rejected invalid raw calendar schedule proposal payload',
-          );
-          return null;
-        } catch (e) {
-          AppLogger().warning('ChatBubble', 'Error parsing raw propose action json', e);
         }
       }
     }
     return null;
   }
 
-  Map<String, dynamic>? _extractWeatherRecommendationData(String content) {
-    final regex = RegExp(
-      r'\[WEATHER_RECOMMENDATION\]\s*```(?:json)?\s*(\{.*?\})\s*```',
-      dotAll: true,
-    );
-    var match = regex.firstMatch(content);
-    if (match != null) {
-      final jsonStr = match.group(1);
-      if (jsonStr != null) {
-        try {
-          return jsonDecode(jsonStr) as Map<String, dynamic>;
-        } catch (e) {
-          AppLogger().warning('ChatBubble', 'Error parsing weather recommendation json', e);
-        }
+  static bool _isWhitespace(int codeUnit) {
+    return codeUnit == 0x20 ||
+        codeUnit == 0x09 ||
+        codeUnit == 0x0A ||
+        codeUnit == 0x0D;
+  }
+
+  static String? _extractTaggedJson(String content, RegExp tagRegex) {
+    final tagMatch = tagRegex.firstMatch(content);
+    if (tagMatch == null) return null;
+
+    var cursor = tagMatch.end;
+    // Skip optional whitespace before a fenced code block
+    while (cursor < content.length && _isWhitespace(content.codeUnitAt(cursor))) {
+      cursor++;
+    }
+
+    if (content.startsWith('```', cursor)) {
+      final fenceStart = cursor + 3;
+      final newlineIdx = content.indexOf('\n', fenceStart);
+      final bodyStart = newlineIdx == -1 ? fenceStart : newlineIdx + 1;
+      final fenceEnd = content.indexOf('```', bodyStart);
+      if (fenceEnd != -1) {
+        final fencedBody = content.substring(bodyStart, fenceEnd);
+        final balanced = extractBalancedJsonObject(fencedBody, 0);
+        if (balanced != null) return balanced.json;
       }
     }
 
-    final rawRegex = RegExp(
-      r'\[WEATHER_RECOMMENDATION\]\s*(\{.*?\})',
-      dotAll: true,
-    );
-    match = rawRegex.firstMatch(content);
-    if (match != null) {
-      final jsonStr = match.group(1);
-      if (jsonStr != null) {
-        try {
-          return jsonDecode(jsonStr) as Map<String, dynamic>;
-        } catch (e) {
-          AppLogger().warning('ChatBubble', 'Error parsing raw weather recommendation json', e);
+    final balanced = extractBalancedJsonObject(content, tagMatch.end);
+    return balanced?.json;
+  }
+
+  static String _stripTaggedJsonBlocks(String content, RegExp tagRegex) {
+    var result = content;
+    while (true) {
+      final tagMatch = tagRegex.firstMatch(result);
+      if (tagMatch == null) break;
+
+      var cursor = tagMatch.end;
+      while (cursor < result.length && _isWhitespace(result.codeUnitAt(cursor))) {
+        cursor++;
+      }
+
+      int? blockEnd;
+      if (result.startsWith('```', cursor)) {
+        final fenceEnd = result.indexOf('```', cursor + 3);
+        if (fenceEnd != -1) {
+          blockEnd = fenceEnd + 3;
+        }
+      } else {
+        final balanced = extractBalancedJsonObject(result, tagMatch.end);
+        if (balanced != null) {
+          blockEnd = balanced.endIndex;
         }
       }
+
+      if (blockEnd == null) break;
+      result = result.substring(0, tagMatch.start) + result.substring(blockEnd);
+    }
+    return result;
+  }
+
+  @visibleForTesting
+  static Map<String, dynamic>? extractProposeActionDataForTesting(
+    String content,
+  ) {
+    final tagRegex = RegExp(r'\[PROPOSE_ACTION:\s*CREATE_CALENDAR_SCHEDULE\]');
+    final jsonStr = _extractTaggedJson(content, tagRegex);
+    if (jsonStr == null) return null;
+
+    try {
+      final parsed = jsonDecode(jsonStr);
+      if (parsed is Map<String, dynamic> &&
+          SecurityValidators.validateCalendarActionProposal(parsed)) {
+        return parsed;
+      }
+      AppLogger().warning(
+        'ChatBubble',
+        'Rejected invalid calendar schedule proposal payload',
+      );
+      return null;
+    } catch (e) {
+      AppLogger().warning('ChatBubble', 'Error parsing propose action json', e);
+      return null;
+    }
+  }
+
+  Map<String, dynamic>? _extractProposeActionData(String content) {
+    return extractProposeActionDataForTesting(content);
+  }
+
+  Map<String, dynamic>? _extractWeatherRecommendationData(String content) {
+    final tagRegex = RegExp(r'\[WEATHER_RECOMMENDATION\]');
+    final jsonStr = _extractTaggedJson(content, tagRegex);
+    if (jsonStr == null) return null;
+
+    try {
+      final parsed = jsonDecode(jsonStr);
+      if (parsed is Map<String, dynamic>) {
+        return parsed;
+      }
+    } catch (e) {
+      AppLogger().warning(
+        'ChatBubble',
+        'Error parsing weather recommendation json',
+        e,
+      );
     }
     return null;
   }
@@ -1027,23 +1098,22 @@ class ChatBubble extends StatelessWidget {
     final promptLinkRegex = RegExp(r'\[(.*?)\]\(action:prompt:(.*?)\)');
     final drugTagRegex =
         RegExp(r'\[RECOMMENDED_DRUGS:\s*(.*?)\]', caseSensitive: false);
-    final proposeActionRegex = RegExp(
-      r'\[PROPOSE_ACTION:\s*CREATE_CALENDAR_SCHEDULE\][\s\S]*?(```(?:json)?[\s\S]*?```|\{[\s\S]*?\})',
-    );
-    final weatherTagRegex = RegExp(
-      r'\[WEATHER_RECOMMENDATION\][\s\S]*?(```(?:json)?[\s\S]*?```|\{[\s\S]*?\})',
-    );
+    final proposeTagRegex = RegExp(r'\[PROPOSE_ACTION:\s*CREATE_CALENDAR_SCHEDULE\]');
+    final weatherTagRegex = RegExp(r'\[WEATHER_RECOMMENDATION\]');
 
     final matches = promptLinkRegex.allMatches(message.content).toList();
     final proposeData = _extractProposeActionData(message.content);
     final weatherData = _extractWeatherRecommendationData(message.content);
 
-    var cleanContent = message.content
-        .replaceAll(promptLinkRegex, '')
-        .replaceAll(drugTagRegex, '')
-        .replaceAll(proposeActionRegex, '')
-        .replaceAll(weatherTagRegex, '')
-        .trim();
+    var cleanContent = _stripTaggedJsonBlocks(
+      _stripTaggedJsonBlocks(
+        message.content
+            .replaceAll(promptLinkRegex, '')
+            .replaceAll(drugTagRegex, ''),
+        proposeTagRegex,
+      ),
+      weatherTagRegex,
+    ).trim();
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),

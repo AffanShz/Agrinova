@@ -63,6 +63,26 @@ class ChatbotBloc extends Bloc<ChatbotEvent, ChatbotState> {
     return 'Konsultasi Pertanian';
   }
 
+  String? _extractSessionId(ChatbotState currentState) {
+    if (currentState is ChatbotLoaded) return currentState.sessionId;
+    if (currentState is ChatbotError) return currentState.sessionId;
+    if (currentState is ChatbotQuotaExceeded) return currentState.sessionId;
+    return null;
+  }
+
+  List<ChatMessage> _extractMessages(ChatbotState currentState) {
+    if (currentState is ChatbotLoaded) {
+      return List<ChatMessage>.from(currentState.messages);
+    }
+    if (currentState is ChatbotError) {
+      return List<ChatMessage>.from(currentState.messages);
+    }
+    if (currentState is ChatbotQuotaExceeded) {
+      return List<ChatMessage>.from(currentState.messages);
+    }
+    return <ChatMessage>[];
+  }
+
   Future<void> _onSendMessage(
     SendMessage event,
     Emitter<ChatbotState> emit,
@@ -73,12 +93,9 @@ class ChatbotBloc extends Bloc<ChatbotEvent, ChatbotState> {
     if (event.imagePath != null && event.imagePath!.isNotEmpty) {
       final validationError = _chatbotRepository.validateImageFile(File(event.imagePath!));
       if (validationError != null) {
-        final currentMessages = state is ChatbotLoaded
-            ? (state as ChatbotLoaded).messages
-            : <ChatMessage>[];
         emit(ChatbotError(
-          sessionId: state is ChatbotLoaded ? (state as ChatbotLoaded).sessionId : null,
-          messages: currentMessages,
+          sessionId: _extractSessionId(state),
+          messages: _extractMessages(state),
           error: validationError,
           sessions: sessions,
         ));
@@ -90,14 +107,12 @@ class ChatbotBloc extends Bloc<ChatbotEvent, ChatbotState> {
     final hasImage = event.imagePath != null && event.imagePath!.isNotEmpty;
 
     if (sanitized.isEmpty && !hasImage) {
-      final currentMessages = state is ChatbotLoaded
-          ? List<ChatMessage>.from((state as ChatbotLoaded).messages)
-          : <ChatMessage>[];
+      final existingSessionId = _extractSessionId(state);
       emit(ChatbotLoaded(
-        sessionId: state is ChatbotLoaded
-            ? (state as ChatbotLoaded).sessionId
+        sessionId: (existingSessionId != null && existingSessionId.isNotEmpty)
+            ? existingSessionId
             : 'session_${DateTime.now().millisecondsSinceEpoch}',
-        messages: currentMessages,
+        messages: _extractMessages(state),
         isStreaming: false,
         sessions: sessions,
       ));
@@ -117,11 +132,8 @@ class ChatbotBloc extends Bloc<ChatbotEvent, ChatbotState> {
       
       if (hasImage && remainingImages <= 0) {
         emit(ChatbotQuotaExceeded(
-          sessionId:
-              state is ChatbotLoaded ? (state as ChatbotLoaded).sessionId : null,
-          messages: state is ChatbotLoaded
-              ? List<ChatMessage>.from((state as ChatbotLoaded).messages)
-              : <ChatMessage>[],
+          sessionId: _extractSessionId(state),
+          messages: _extractMessages(state),
           sessions: sessions,
           reason: 'image',
         ));
@@ -130,11 +142,8 @@ class ChatbotBloc extends Bloc<ChatbotEvent, ChatbotState> {
       
       if (remaining <= 0) {
         emit(ChatbotQuotaExceeded(
-          sessionId:
-              state is ChatbotLoaded ? (state as ChatbotLoaded).sessionId : null,
-          messages: state is ChatbotLoaded
-              ? List<ChatMessage>.from((state as ChatbotLoaded).messages)
-              : <ChatMessage>[],
+          sessionId: _extractSessionId(state),
+          messages: _extractMessages(state),
           sessions: sessions,
           reason: 'chat',
         ));
@@ -148,13 +157,12 @@ class ChatbotBloc extends Bloc<ChatbotEvent, ChatbotState> {
       }
     }
 
-    final sessionId = state is ChatbotLoaded && (state as ChatbotLoaded).sessionId.isNotEmpty
-        ? (state as ChatbotLoaded).sessionId
+    final existingSessionId = _extractSessionId(state);
+    final sessionId = (existingSessionId != null && existingSessionId.isNotEmpty)
+        ? existingSessionId
         : 'session_${DateTime.now().millisecondsSinceEpoch}';
 
-    final currentMessages = state is ChatbotLoaded
-        ? List<ChatMessage>.from((state as ChatbotLoaded).messages)
-        : <ChatMessage>[];
+    final currentMessages = _extractMessages(state);
 
     final userMessage = ChatMessage(
       id: 'msg_${DateTime.now().millisecondsSinceEpoch}',

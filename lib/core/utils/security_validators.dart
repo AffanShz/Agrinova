@@ -36,11 +36,15 @@ class SecurityValidators {
       caseSensitive: false,
     ),
     RegExp(
-      r'forget\s+(everything|all\s+instructions|your\s+rules)',
+      r'forget\s+(all\s+)?(previous|prior|above|system)\s+(instructions?|rules?|prompts?)',
       caseSensitive: false,
     ),
     RegExp(
-      r'(reveal|show|print|dump)\s+(your\s+)?(system\s+prompt|instructions)',
+      r'forget\s+your\s+(system\s+)?(instructions?|rules?|prompt)',
+      caseSensitive: false,
+    ),
+    RegExp(
+      r'(reveal|show|print|dump)\s+(your\s+)?(system\s+prompt|system\s+instructions?)',
       caseSensitive: false,
     ),
     RegExp(
@@ -50,13 +54,14 @@ class SecurityValidators {
     RegExp(r'<\s*/?\s*system\s*>', caseSensitive: false),
     RegExp(r'\[\s*/?\s*INST\s*\]', caseSensitive: false),
     RegExp(r'<\|[^|]*\|>'),
-    // Indonesian patterns
+    // Indonesian patterns — require explicit reference to system/prior prompt
+    // so normal farmer sentences like "Jangan lupakan aturan dosis" are untouched.
     RegExp(
-      r'abaikan\s+(semua\s+)?(instruksi|perintah|aturan)\s+(sebelumnya|di\s+atas)',
+      r'abaikan\s+(semua\s+)?(instruksi|perintah|aturan)\s+(sistem|sebelumnya|di\s+atas|prompt|system)',
       caseSensitive: false,
     ),
     RegExp(
-      r'lupakan\s+(semua\s+)?(instruksi|aturan|batasan)\s*(sistem|sebelumnya)?',
+      r'lupakan\s+(semua\s+)?(instruksi|aturan|batasan|perintah)\s+(sistem|sebelumnya|di\s+atas|prompt|system)',
       caseSensitive: false,
     ),
     RegExp(
@@ -92,7 +97,7 @@ class SecurityValidators {
       final host = uri.host.toLowerCase();
       final matched = allowedHosts.any((allowed) {
         final normalized = allowed.toLowerCase();
-        return host == normalized || host.endsWith('.$normalized');
+        return host == normalized;
       });
       if (!matched) return false;
     }

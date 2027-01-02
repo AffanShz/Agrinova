@@ -14,7 +14,7 @@ import 'package:agrinova/core/services/secure_local_storage.dart';
 
 import 'package:agrinova/core/services/background_service.dart';
 import 'package:agrinova/core/services/connectivity_service.dart';
-import 'package:agrinova/core/services/pinned_http_client.dart';
+import 'package:agrinova/core/services/secure_http_client.dart';
 
 // Datasources
 import 'package:agrinova/data/datasources/weather_service.dart';
@@ -49,7 +49,7 @@ import 'package:agrinova/widgets/storage_recovery_app.dart';
 
 bool appStartedOffline = false;
 
-Future<void> _initializeAppServices(PinnedHttpClient pinnedHttpClient) async {
+Future<void> _initializeAppServices(SecureHttpClient secureHttpClient) async {
   await NotificationService().init();
 
   // Inisialisasi Background Service (hanya untuk mobile platforms)
@@ -65,7 +65,7 @@ Future<void> _initializeAppServices(PinnedHttpClient pinnedHttpClient) async {
     await Supabase.initialize(
       url: EnvConfig.supabaseUrl,
       publishableKey: EnvConfig.supabaseAnonKey,
-      httpClient: pinnedHttpClient,
+      httpClient: secureHttpClient,
       // Simpan session (JWT + refresh token) di secure storage,
       // bukan plaintext SharedPreferences.
       authOptions: FlutterAuthClientOptions(
@@ -84,13 +84,13 @@ Future<void> _initializeAppServices(PinnedHttpClient pinnedHttpClient) async {
   }
 }
 
-Widget _buildNormalApp(PinnedHttpClient pinnedHttpClient) {
+Widget _buildNormalApp(SecureHttpClient secureHttpClient) {
   return EasyLocalization(
     supportedLocales: const [Locale('id'), Locale('en')],
     path: 'assets/translations',
     fallbackLocale: const Locale('id'),
     startLocale: const Locale('id'),
-    child: MainApp(httpClient: pinnedHttpClient),
+    child: MainApp(httpClient: secureHttpClient),
   );
 }
 
@@ -105,9 +105,7 @@ Future<void> main() async {
     );
   }
 
-  final pinnedHttpClient = PinnedHttpClient(
-    hostPins: EnvConfig.parseSslCertPins(),
-  );
+  final secureHttpClient = SecureHttpClient();
 
   try {
     await CacheService.init();
@@ -118,31 +116,30 @@ Future<void> main() async {
         initialError: e,
         onRetry: () async {
           await CacheService.init();
-          await _initializeAppServices(pinnedHttpClient);
+          await _initializeAppServices(secureHttpClient);
         },
         onResetLocalData: () async {
           await CacheService.resetLocalDataAndReinit();
-          await _initializeAppServices(pinnedHttpClient);
+          await _initializeAppServices(secureHttpClient);
         },
-        appBuilder: () => _buildNormalApp(pinnedHttpClient),
+        appBuilder: () => _buildNormalApp(secureHttpClient),
       ),
     );
     return;
   }
 
-  await _initializeAppServices(pinnedHttpClient);
+  await _initializeAppServices(secureHttpClient);
 
-  runApp(_buildNormalApp(pinnedHttpClient));
+  runApp(_buildNormalApp(secureHttpClient));
 }
 
 class MainApp extends StatelessWidget {
-  final PinnedHttpClient? httpClient;
+  final SecureHttpClient? httpClient;
   const MainApp({super.key, this.httpClient});
 
   @override
   Widget build(BuildContext context) {
-    final client = httpClient ??
-        PinnedHttpClient(hostPins: EnvConfig.parseSslCertPins());
+    final client = httpClient ?? SecureHttpClient();
     final cacheService = CacheService();
     final weatherService = WeatherService(httpClient: client);
     final locationService = LocationService(client: client);

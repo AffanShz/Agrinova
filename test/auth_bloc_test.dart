@@ -12,6 +12,12 @@ class MockAuthRepository implements AuthRepository {
   User? get currentUser => null;
 
   @override
+  Session? get currentSession => null;
+
+  @override
+  Stream<AuthState> get onAuthStateChange => const Stream.empty();
+
+  @override
   Future<AuthResponse> signIn({required String email, required String password}) async {
     if (shouldFail) throw Exception(failMessage);
     return AuthResponse(

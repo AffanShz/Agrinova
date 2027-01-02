@@ -199,6 +199,17 @@ class ScannerView extends StatelessWidget {
                 behavior: SnackBarBehavior.floating,
               ),
             );
+          } else if (state is ScannerSuccess &&
+              state.historySaveNotice != null &&
+              state.historySaveNotice!.isNotEmpty) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(state.historySaveNotice!),
+                backgroundColor: Colors.orange.shade800,
+                behavior: SnackBarBehavior.floating,
+                duration: const Duration(seconds: 5),
+              ),
+            );
           }
         },
         builder: (context, state) {
@@ -542,6 +553,41 @@ class ScannerView extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 20),
+
+          if (state.historySaveNotice != null &&
+              state.historySaveNotice!.isNotEmpty) ...[
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.orange.shade50,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: Colors.orange.shade200),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.info_outline_rounded,
+                    color: Colors.orange.shade800,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      state.historySaveNotice!,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: Colors.orange.shade900,
+                        height: 1.35,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
 
           // Header Hasil
           Container(

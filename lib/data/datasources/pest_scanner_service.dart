@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:agrinova/core/constants/env_config.dart';
 import 'package:agrinova/core/services/app_logger.dart';
-import 'package:agrinova/core/services/pinned_http_client.dart';
+import 'package:agrinova/core/services/secure_http_client.dart';
 import 'package:agrinova/core/utils/security_validators.dart';
 import 'package:agrinova/data/repositories/drug_repository.dart';
 
@@ -47,8 +47,7 @@ class PestScannerService {
         _retryDelay = retryDelay ?? const Duration(milliseconds: 800),
         _geminiApiKeyOverride = geminiApiKey,
         _httpClient = httpClient ??
-            PinnedHttpClient(
-              hostPins: EnvConfig.parseSslCertPins(),
+            SecureHttpClient(
               connectTimeout: defaultConnectTimeout,
               requestTimeout: defaultRequestTimeout,
             );
@@ -94,7 +93,7 @@ class PestScannerService {
       );
 
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
+        final data = _decodeJsonMap(response.body, tag: 'MODEL_TOMATO');
         return {
           'label': (data['label'] ?? 'Tidak Diketahui').toString(),
           'confidence': _asDouble(data['confidence']) / 100.0,
@@ -189,7 +188,7 @@ class PestScannerService {
       );
 
       if (response.statusCode == 200) {
-        return jsonDecode(response.body) as Map<String, dynamic>;
+        return _decodeJsonMap(response.body, tag: tag);
       }
       throw _handleError(response);
     } on FormatException {
@@ -423,6 +422,30 @@ BERIKAN KELUARAN HANYA DALAM FORMAT JSON BERSIH (Strict JSON format tanpa markdo
   void dispose() {
     if (_ownsClient) {
       _httpClient.close();
+    }
+  }
+
+  Map<String, dynamic> _decodeJsonMap(String body, {required String tag}) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is Map<String, dynamic>) {
+        return decoded;
+      }
+      if (decoded is Map) {
+        return Map<String, dynamic>.from(decoded);
+      }
+      AppLogger().warning(
+        'PestScannerService',
+        '$tag returned non-object JSON payload',
+      );
+      throw Exception(
+        'Respons dari server AI tidak valid. Silakan coba lagi nanti.',
+      );
+    } on FormatException catch (e) {
+      AppLogger().warning('PestScannerService', '$tag invalid JSON response', e);
+      throw Exception(
+        'Respons dari server AI tidak valid. Silakan coba lagi nanti.',
+      );
     }
   }
 

@@ -21,11 +21,6 @@ class EnvConfig {
   static String get midtransClientKey =>
       const String.fromEnvironment('MIDTRANS_CLIENT_KEY');
 
-  /// Comma-separated host=pin1|pin2 SHA-256 certificate fingerprints (hex).
-  /// Empty by default (certificate pinning disabled unless explicitly configured).
-  static String get sslCertPins =>
-      const String.fromEnvironment('SSL_CERT_PINS');
-
   /// Validates that a non-empty URL parses cleanly as `https://<host>`.
   /// Empty strings are permitted so unit tests and offline/dev runs without
   /// `--dart-define` do not fail startup.
@@ -51,30 +46,5 @@ class EnvConfig {
       }
     }
     return true;
-  }
-
-  /// Parses `host1=pinA|pinB,host2=pinC` into normalized lowercase SHA-256 sets.
-  static Map<String, Set<String>> parseSslCertPins([String? rawPins]) {
-    final raw = (rawPins ?? sslCertPins).trim();
-    if (raw.isEmpty) return const {};
-
-    final result = <String, Set<String>>{};
-    for (final entry in raw.split(',')) {
-      final trimmed = entry.trim();
-      if (trimmed.isEmpty) continue;
-      final eqIndex = trimmed.indexOf('=');
-      if (eqIndex <= 0 || eqIndex >= trimmed.length - 1) continue;
-
-      final host = trimmed.substring(0, eqIndex).trim().toLowerCase();
-      final pinsRaw = trimmed.substring(eqIndex + 1).split('|');
-      final pins = pinsRaw
-          .map((p) => p.replaceAll(':', '').trim().toLowerCase())
-          .where((p) => p.isNotEmpty)
-          .toSet();
-      if (host.isNotEmpty && pins.isNotEmpty) {
-        result[host] = pins;
-      }
-    }
-    return result;
   }
 }

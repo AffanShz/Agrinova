@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -11,6 +12,73 @@ import 'package:agrinova/core/utils/security_validators.dart';
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
 
+  /// Returns `true` only when [candidatePath] is a file located strictly inside
+  /// [appDocsDirPath] with an app-managed `user_avatar` filename.
+  /// Never returns `true` for gallery files or paths outside app documents.
+  @visibleForTesting
+  static bool isAppManagedAvatarPath(
+    String? candidatePath,
+    String appDocsDirPath,
+  ) {
+    if (candidatePath == null || candidatePath.trim().isEmpty) return false;
+    final sep = Platform.pathSeparator;
+    final normalizedDir = Directory(appDocsDirPath).absolute.path;
+    final dirPrefix =
+        normalizedDir.endsWith(sep) ? normalizedDir : '$normalizedDir$sep';
+    final normalizedCandidate = File(candidatePath).absolute.path;
+    if (!normalizedCandidate.startsWith(dirPrefix)) return false;
+
+    final relative = normalizedCandidate.substring(dirPrefix.length);
+    // Must be a direct child file inside appDocsDirPath (no traversal/subdirs)
+    if (relative.isEmpty || relative.contains(sep) || relative.contains('..')) {
+      return false;
+    }
+    return relative.startsWith('user_avatar');
+  }
+
+  /// Writes [bytes] to a unique timestamped avatar file in [appDocsDirPath]
+  /// and returns the new file path.
+  @visibleForTesting
+  static Future<String> writeManagedAvatarFile({
+    required Uint8List bytes,
+    required String ext,
+    required String appDocsDirPath,
+    int? timestampMs,
+  }) async {
+    final ts = timestampMs ?? DateTime.now().millisecondsSinceEpoch;
+    final safeExt = (ext == 'png' || ext == 'webp') ? ext : 'jpg';
+    final sep = Platform.pathSeparator;
+    final dirPath = appDocsDirPath.endsWith(sep)
+        ? appDocsDirPath.substring(0, appDocsDirPath.length - sep.length)
+        : appDocsDirPath;
+    final avatarFile = File('$dirPath${sep}user_avatar_$ts.$safeExt');
+    await avatarFile.writeAsBytes(bytes, flush: true);
+    return avatarFile.path;
+  }
+
+  /// Deletes [previousPath] ONLY if it is an app-managed avatar inside
+  /// [appDocsDirPath] and different from [newPath]. Never touches gallery files.
+  @visibleForTesting
+  static Future<bool> deletePreviousManagedAvatar({
+    required String? previousPath,
+    required String newPath,
+    required String appDocsDirPath,
+  }) async {
+    if (!isAppManagedAvatarPath(previousPath, appDocsDirPath)) {
+      return false;
+    }
+    final prevAbs = File(previousPath!).absolute.path;
+    final newAbs = File(newPath).absolute.path;
+    if (prevAbs == newAbs) return false;
+
+    final prevFile = File(prevAbs);
+    if (await prevFile.exists()) {
+      await prevFile.delete();
+      return true;
+    }
+    return false;
+  }
+
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
@@ -21,6 +89,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final ImagePicker _picker = ImagePicker();
 
   String? _imagePath;
+  Uint8List? _pendingImageBytes;
+  String? _pendingImageExt;
   bool _isLoading = false;
 
   @override
@@ -67,12 +137,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
         final ext = verifiedMime == 'image/png'
             ? 'png'
             : (verifiedMime == 'image/webp' ? 'webp' : 'jpg');
-        final docsDir = await getApplicationDocumentsDirectory();
-        final avatarFile = File('${docsDir.path}/user_avatar.$ext');
-        await avatarFile.writeAsBytes(bytes, flush: true);
 
+        // Preview from memory only; do not write to disk until user taps Save.
         setState(() {
-          _imagePath = avatarFile.path;
+          _pendingImageBytes = bytes;
+          _pendingImageExt = ext;
         });
       }
     } on FormatException catch (e) {
@@ -109,11 +178,46 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _isLoading = true;
     });
 
+    String? newlyWrittenPath;
+    String? docsDirPath;
+    final previousImagePath = _imagePath;
+    String? finalImagePath = _imagePath;
+
     try {
+      if (_pendingImageBytes != null) {
+        final docsDir = await getApplicationDocumentsDirectory();
+        docsDirPath = docsDir.path;
+        newlyWrittenPath = await ProfileScreen.writeManagedAvatarFile(
+          bytes: _pendingImageBytes!,
+          ext: _pendingImageExt ?? 'jpg',
+          appDocsDirPath: docsDirPath,
+        );
+        finalImagePath = newlyWrittenPath;
+      }
+
       await _cacheService.saveUserProfile(
         name: safeName,
-        imagePath: _imagePath,
+        imagePath: finalImagePath,
       );
+
+      if (newlyWrittenPath != null && docsDirPath != null) {
+        try {
+          await ProfileScreen.deletePreviousManagedAvatar(
+            previousPath: previousImagePath,
+            newPath: newlyWrittenPath,
+            appDocsDirPath: docsDirPath,
+          );
+        } catch (e) {
+          AppLogger().warning(
+            'ProfileScreen',
+            'Failed to clean up previous managed avatar',
+            e,
+          );
+        }
+        _imagePath = newlyWrittenPath;
+        _pendingImageBytes = null;
+        _pendingImageExt = null;
+      }
 
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -125,6 +229,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
         Navigator.pop(context, true);
       }
     } catch (e) {
+      if (newlyWrittenPath != null) {
+        try {
+          final orphan = File(newlyWrittenPath);
+          if (await orphan.exists()) {
+            await orphan.delete();
+          }
+        } catch (_) {}
+      }
       AppLogger().warning('ProfileScreen', 'Error saving profile', e);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -153,9 +265,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     AppLogger().debug('Agrinova', "ProfileScreen: build called");
     
-    // Determine image provider safely
+    // Determine image provider safely: prefer in-memory preview for unsaved picks.
     ImageProvider? imageProvider;
-    if (_imagePath != null && _imagePath!.isNotEmpty) {
+    if (_pendingImageBytes != null) {
+      imageProvider = MemoryImage(_pendingImageBytes!);
+    } else if (_imagePath != null && _imagePath!.isNotEmpty) {
       final file = File(_imagePath!);
       if (file.existsSync()) {
         imageProvider = FileImage(file);

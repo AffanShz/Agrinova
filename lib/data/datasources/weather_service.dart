@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:agrinova/core/constants/env_config.dart';
 import 'package:agrinova/core/services/app_logger.dart';
-import 'package:agrinova/core/services/pinned_http_client.dart';
+import 'package:agrinova/core/services/secure_http_client.dart';
 
 class WeatherService {
   // Timeout duration for all requests
@@ -22,8 +22,7 @@ class WeatherService {
         _apiKeyOverride = apiKey,
         _ownsClient = httpClient == null,
         _httpClient = httpClient ??
-            PinnedHttpClient(
-              hostPins: EnvConfig.parseSslCertPins(),
+            SecureHttpClient(
               connectTimeout: timeout ?? defaultTimeout,
               requestTimeout: timeout ?? defaultTimeout,
             );

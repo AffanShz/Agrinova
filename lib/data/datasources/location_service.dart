@@ -1,9 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
-import 'package:agrinova/core/constants/env_config.dart';
 import 'package:agrinova/core/services/app_logger.dart';
-import 'package:agrinova/core/services/pinned_http_client.dart';
+import 'package:agrinova/core/services/secure_http_client.dart';
 
 class LocationService {
   // Timeout for requests
@@ -17,8 +16,7 @@ class LocationService {
       : _timeout = timeout ?? defaultTimeout,
         _ownsClient = client == null,
         _client = client ??
-            PinnedHttpClient(
-              hostPins: EnvConfig.parseSslCertPins(),
+            SecureHttpClient(
               connectTimeout: timeout ?? defaultTimeout,
               requestTimeout: timeout ?? defaultTimeout,
             );

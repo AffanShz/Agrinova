@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'package:agrinova/core/constants/env_config.dart';
 import 'package:agrinova/core/services/app_logger.dart';
-import 'package:agrinova/core/services/pinned_http_client.dart';
+import 'package:agrinova/core/services/secure_http_client.dart';
 import 'package:agrinova/core/utils/security_validators.dart';
 import 'package:agrinova/data/models/chat_message.dart';
 
@@ -115,15 +115,22 @@ class ChatbotService {
       });
     }
 
-    _history.add({
+    final userTurn = <String, dynamic>{
       'role': 'user',
       'parts': userParts,
-    });
+    };
 
-    // Keep system seed (2 entries) + last N turns to avoid context overflow
-    if (_history.length > 2 + _maxHistoryTurns * 2) {
-      _history.removeRange(2, _history.length - _maxHistoryTurns * 2);
+    // Build request contents without mutating _history until a complete model
+    // response succeeds, so failures/timeouts never leave dangling user turns.
+    final requestContents = List<Map<String, dynamic>>.from(_history)
+      ..add(userTurn);
+    if (requestContents.length > 2 + _maxHistoryTurns * 2) {
+      requestContents.removeRange(
+        2,
+        requestContents.length - _maxHistoryTurns * 2,
+      );
     }
+
     String accumulatedText = '';
     var hadTimeout = false;
     var hadNetworkError = false;
@@ -137,8 +144,7 @@ class ChatbotService {
         '$_apiBase/models/$model:streamGenerateContent?alt=sse',
       );
       final client = _injectedClient ??
-          PinnedHttpClient(
-            hostPins: EnvConfig.parseSslCertPins(),
+          SecureHttpClient(
             requestTimeout: _sendTimeout,
           );
 
@@ -146,7 +152,7 @@ class ChatbotService {
         final request = http.Request('POST', url)
           ..headers['Content-Type'] = 'application/json'
           ..headers['x-goog-api-key'] = apiKey
-          ..body = json.encode({'contents': _history});
+          ..body = json.encode({'contents': requestContents});
 
         final response = await client.send(request).timeout(_sendTimeout);
 
@@ -158,7 +164,11 @@ class ChatbotService {
           } else if (response.statusCode == 503) {
             hadBusyError = true;
           }
-          await response.stream.drain<void>();
+          try {
+            await response.stream
+                .drain<void>()
+                .timeout(SecureHttpClient.defaultDrainTimeout);
+          } catch (_) {}
           AppLogger().warning(
             'ChatbotService',
             'Model $model returned status ${response.statusCode}. Trying next fallback model...',
@@ -196,12 +206,17 @@ class ChatbotService {
         }
 
         if (accumulatedText.isNotEmpty) {
+          _history.add(userTurn);
           _history.add({
             'role': 'model',
             'parts': [
               {'text': accumulatedText}
             ]
           });
+          // Keep system seed (2 entries) + last N turns to avoid context overflow
+          if (_history.length > 2 + _maxHistoryTurns * 2) {
+            _history.removeRange(2, _history.length - _maxHistoryTurns * 2);
+          }
           return;
         }
       } on TimeoutException catch (e) {
@@ -218,17 +233,32 @@ class ChatbotService {
       } on SocketException catch (e) {
         hadNetworkError = true;
         AppLogger().warning('ChatbotService', 'Network error on model $model', e);
+        if (accumulatedText.isNotEmpty) {
+          throw Exception(
+            'Koneksi terputus saat menerima jawaban Asisten Tani. Silakan coba lagi.',
+          );
+        }
         if (_retryDelay > Duration.zero) {
           await Future.delayed(_retryDelay);
         }
       } on http.ClientException catch (e) {
         hadNetworkError = true;
         AppLogger().warning('ChatbotService', 'HTTP client error on model $model', e);
+        if (accumulatedText.isNotEmpty) {
+          throw Exception(
+            'Koneksi terputus saat menerima jawaban Asisten Tani. Silakan coba lagi.',
+          );
+        }
         if (_retryDelay > Duration.zero) {
           await Future.delayed(_retryDelay);
         }
       } catch (e) {
         AppLogger().warning('ChatbotService', 'Request failed on model $model', e);
+        if (accumulatedText.isNotEmpty) {
+          throw Exception(
+            'Terjadi gangguan saat menerima jawaban Asisten Tani. Silakan coba lagi.',
+          );
+        }
         if (_retryDelay > Duration.zero) {
           await Future.delayed(_retryDelay);
         }
@@ -272,4 +302,8 @@ class ChatbotService {
   }
 
   bool get isReady => _history.isNotEmpty;
+
+  @visibleForTesting
+  List<Map<String, dynamic>> get historyForTesting =>
+      List.unmodifiable(_history);
 }

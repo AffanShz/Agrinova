@@ -12,7 +12,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:agrinova/core/constants/env_config.dart';
 import 'package:agrinova/core/services/app_logger.dart';
 import 'package:agrinova/core/services/cache_service.dart';
-import 'package:agrinova/core/services/pinned_http_client.dart';
+import 'package:agrinova/core/services/secure_http_client.dart';
 import 'package:agrinova/core/utils/security_validators.dart';
 import 'package:agrinova/data/datasources/chatbot_service.dart';
 import 'package:agrinova/data/datasources/local_onnx_service.dart';
@@ -104,18 +104,11 @@ void main() {
         isFalse,
       );
     });
-
-    test('parseSslCertPins defaults to empty map', () {
-      expect(EnvConfig.parseSslCertPins(''), isEmpty);
-      expect(EnvConfig.parseSslCertPins('   '), isEmpty);
-    });
   });
 
-  group('PinnedHttpClient', () {
-    test('defaults to empty hostPins and 15s connect / 45s request timeouts',
-        () {
-      final client = PinnedHttpClient();
-      expect(client.hostPins, isEmpty);
+  group('SecureHttpClient', () {
+    test('defaults to 15s connect / 45s request timeouts', () {
+      final client = SecureHttpClient();
       expect(client.connectTimeout, const Duration(seconds: 15));
       expect(client.requestTimeout, const Duration(seconds: 45));
       client.close();
@@ -125,7 +118,7 @@ void main() {
       final inner = _TrackingHttpClient((_) async {
         fail('Inner client should never be invoked for http URLs');
       });
-      final client = PinnedHttpClient(innerClient: inner);
+      final client = SecureHttpClient(innerClient: inner);
 
       Object? caught;
       try {
@@ -153,7 +146,7 @@ void main() {
       final inner = _TrackingHttpClient((_) async {
         fail('Inner client should never be invoked for empty host');
       });
-      final client = PinnedHttpClient(innerClient: inner);
+      final client = SecureHttpClient(innerClient: inner);
 
       Object? caught;
       try {
@@ -174,7 +167,7 @@ void main() {
         await Future<void>.delayed(const Duration(seconds: 5));
         return http.StreamedResponse(const Stream.empty(), 200);
       });
-      final client = PinnedHttpClient(
+      final client = SecureHttpClient(
         innerClient: stallingInner,
         requestTimeout: const Duration(milliseconds: 50),
       );
@@ -742,17 +735,17 @@ void main() {
     });
   });
 
-  group('PlantingScheduleService network error detection with PinnedHttpClient',
+  group('PlantingScheduleService network error detection with SecureHttpClient',
       () {
     late Directory hiveDir;
     late Box scheduleBox;
     late Box settingsBox;
 
     setUp(() async {
-      hiveDir = await Directory.systemTemp.createTemp('agrinova_sync_pin_');
+      hiveDir = await Directory.systemTemp.createTemp('agrinova_sync_sec_');
       Hive.init(hiveDir.path);
-      scheduleBox = await Hive.openBox('test_schedules_pinned');
-      settingsBox = await Hive.openBox('test_settings_pinned');
+      scheduleBox = await Hive.openBox('test_schedules_secure');
+      settingsBox = await Hive.openBox('test_settings_secure');
     });
 
     tearDown(() async {
@@ -764,13 +757,13 @@ void main() {
       }
     });
 
-    test('sync detects network timeout through SupabaseClient + PinnedHttpClient and preserves pending local schedule',
+    test('sync detects network timeout through SupabaseClient + SecureHttpClient and preserves pending local schedule',
         () async {
       final stallingInner = _TrackingHttpClient((_) async {
         await Future<void>.delayed(const Duration(seconds: 5));
         return http.StreamedResponse(const Stream.empty(), 200);
       });
-      final pinnedClient = PinnedHttpClient(
+      final secureClient = SecureHttpClient(
         innerClient: stallingInner,
         requestTimeout: const Duration(milliseconds: 50),
       );
@@ -778,7 +771,7 @@ void main() {
       final supabaseClient = SupabaseClient(
         'https://example.supabase.co',
         'public-anon-key',
-        httpClient: pinnedClient,
+        httpClient: secureClient,
       );
 
       final remote = SupabasePlantingScheduleRemoteDataSource(
@@ -814,17 +807,17 @@ void main() {
       service.dispose();
     });
 
-    test('sync detects socket/client error through SupabaseClient + PinnedHttpClient and preserves pending schedule',
+    test('sync detects socket/client error through SupabaseClient + SecureHttpClient and preserves pending schedule',
         () async {
       final failingInner = _TrackingHttpClient((request) async {
         throw http.ClientException('Failed host lookup', request.url);
       });
-      final pinnedClient = PinnedHttpClient(innerClient: failingInner);
+      final secureClient = SecureHttpClient(innerClient: failingInner);
 
       final supabaseClient = SupabaseClient(
         'https://example.supabase.co',
         'public-anon-key',
-        httpClient: pinnedClient,
+        httpClient: secureClient,
       );
 
       final remote = SupabasePlantingScheduleRemoteDataSource(

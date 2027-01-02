@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:agrinova/core/services/app_logger.dart';
 import 'package:agrinova/core/services/cache_service.dart';
-import 'package:agrinova/core/services/pinned_http_client.dart';
+import 'package:agrinova/core/services/secure_http_client.dart';
 
 /// Abstraksi akses cloud untuk tabel `planting_schedules`.
 /// Memudahkan pengujian deterministik tanpa koneksi Supabase nyata.
