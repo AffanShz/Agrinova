@@ -21,17 +21,27 @@ class EnvConfig {
   static String get midtransClientKey =>
       const String.fromEnvironment('MIDTRANS_CLIENT_KEY');
 
-  /// Assert or validate that all base URLs use HTTPS for security
-  static bool validateHttpsUrls() {
-    final urls = [
-      modelTomatoUrl,
-      modelPlantUrl,
-      modelRiceUrl,
-      modelTeaUrl,
-      supabaseUrl,
-    ];
+  /// Validates that a non-empty URL parses cleanly as `https://<host>`.
+  /// Empty strings are permitted so unit tests and offline/dev runs without
+  /// `--dart-define` do not fail startup.
+  static bool isValidHttpsUrl(String url) {
+    if (url.isEmpty) return true;
+    final uri = Uri.tryParse(url);
+    return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
+  }
+
+  /// Runtime check that all configured base URLs use HTTPS.
+  static bool validateHttpsUrls([List<String>? overrideUrls]) {
+    final urls = overrideUrls ??
+        [
+          modelTomatoUrl,
+          modelPlantUrl,
+          modelRiceUrl,
+          modelTeaUrl,
+          supabaseUrl,
+        ];
     for (final url in urls) {
-      if (url.isNotEmpty && !url.startsWith('https://')) {
+      if (!isValidHttpsUrl(url)) {
         return false;
       }
     }

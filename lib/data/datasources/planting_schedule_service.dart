@@ -3,9 +3,11 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:agrinova/core/services/app_logger.dart';
 import 'package:agrinova/core/services/cache_service.dart';
+import 'package:agrinova/core/services/secure_http_client.dart';
 
 /// Abstraksi akses cloud untuk tabel `planting_schedules`.
 /// Memudahkan pengujian deterministik tanpa koneksi Supabase nyata.
@@ -1831,6 +1833,8 @@ class PlantingScheduleService {
         error is TimeoutException ||
         error is HandshakeException ||
         error is HttpException ||
+        error is http.ClientException ||
+        error is SecurityNetworkException ||
         error is AuthException) {
       return true;
     }
@@ -1846,6 +1850,7 @@ class PlantingScheduleService {
         msg.contains('connection refused') ||
         msg.contains('network is unreachable') ||
         msg.contains('clientexception') ||
+        msg.contains('securitynetworkexception') ||
         msg.contains('timeout') ||
         msg.contains('jwt') ||
         msg.contains('unauthorized');

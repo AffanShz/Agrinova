@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:agrinova/core/constants/colors.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 import 'package:agrinova/data/repositories/drug_repository.dart';
 import 'package:agrinova/widgets/skeleton_container.dart';
 
@@ -81,11 +82,11 @@ class _DrugDetailScreenState extends State<DrugDetailScreen> {
     final url = _purchaseUrl;
     if (url == null) return;
 
-    final uri = Uri.tryParse(url);
-    if (uri == null) {
+    if (!SecurityValidators.isSafeExternalUrl(url)) {
       _showSnack('Link pembelian tidak valid');
       return;
     }
+    final uri = Uri.parse(url.trim());
 
     try {
       final launched =

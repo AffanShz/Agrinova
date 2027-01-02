@@ -19,6 +19,7 @@ void callbackDispatcher() {
 
     if (task == weatherCheckTask) {
       List<String> openedBoxes = const [];
+      WeatherService? weatherService;
       try {
         // Secrets sudah di-inject saat compile time via String.fromEnvironment,
         // sehingga tersedia di semua isolate tanpa perlu load file.
@@ -33,7 +34,7 @@ void callbackDispatcher() {
           desiredAccuracy: LocationAccuracy.high,
         );
 
-        final weatherService = WeatherService();
+        weatherService = WeatherService();
         final weatherData = await weatherService.fetchCurrentWeather(
             lat: position.latitude, lon: position.longitude);
 
@@ -50,6 +51,7 @@ void callbackDispatcher() {
         AppLogger().debug('Agrinova', "❌ Background Task Failed: $e");
         return Future.value(false);
       } finally {
+        weatherService?.dispose();
         await CacheService.closeBoxes(openedBoxes);
       }
     }

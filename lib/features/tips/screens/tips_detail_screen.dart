@@ -4,6 +4,8 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:agrinova/core/constants/colors.dart';
+import 'package:agrinova/core/services/app_logger.dart';
+import 'package:agrinova/core/utils/security_validators.dart';
 
 class TipsDetailScreen extends StatelessWidget {
   final Map<String, dynamic> tipData;
@@ -111,7 +113,7 @@ class TipsDetailScreen extends StatelessWidget {
                   MarkdownBody(
                     data: _content,
                     selectable: true,
-                    onTapLink: (text, href, title) => _openLink(href),
+                    onTapLink: (text, href, title) => _openLink(context, href),
                     styleSheet: _articleStyle(context),
                   ),
                   // Tips ekstra (callout)
@@ -284,12 +286,37 @@ class TipsDetailScreen extends StatelessWidget {
   // Utilitas
   // ─────────────────────────────────────────────────────────────────────────
 
-  Future<void> _openLink(String? href) async {
-    if (href == null || href.isEmpty) return;
-    final uri = Uri.tryParse(href);
-    if (uri == null) return;
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
+  Future<void> _openLink(BuildContext context, String? href) async {
+    if (!SecurityValidators.isSafeExternalUrl(href)) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Tautan tidak valid atau tidak aman untuk dibuka.'),
+          ),
+        );
+      }
+      return;
+    }
+    final uri = Uri.parse(href!.trim());
+    try {
+      final launched =
+          await launchUrl(uri, mode: LaunchMode.externalApplication);
+      if (!launched && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Tidak dapat membuka tautan tersebut.'),
+          ),
+        );
+      }
+    } catch (e) {
+      AppLogger().warning('TipsDetailScreen', 'Failed to open external link', e);
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Gagal membuka tautan.'),
+          ),
+        );
+      }
     }
   }
 

@@ -131,8 +131,8 @@
     },
     "profile": {
         "default_name": "Pak Tani",
-        "image_error": "Gagal mengambil gambar: ",
-        "save_error": "Gagal menyimpan profil: ",
+        "image_error": "Gagal mengambil gambar",
+        "save_error": "Gagal menyimpan profil",
         "save_success": "Profil berhasil disimpan!",
         "edit_title": "Edit Profil",
         "name_label": "Nama Lengkap",
