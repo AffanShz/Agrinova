@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:equatable/equatable.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -10,18 +12,26 @@ part 'calendar_state.dart';
 /// BLoC untuk mengelola state halaman Kalender Tanam
 class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
   final CalendarRepository _calendarRepository;
+  StreamSubscription<void>? _schedulesChangedSub;
 
   CalendarBloc({
     required CalendarRepository calendarRepository,
   })  : _calendarRepository = calendarRepository,
         super(CalendarInitial()) {
     on<LoadSchedules>(_onLoadSchedules);
+    on<RefreshSchedules>(_onRefreshSchedules);
     on<AddSchedule>(_onAddSchedule);
     on<UpdateSchedule>(_onUpdateSchedule);
     on<DeleteSchedule>(_onDeleteSchedule);
 
     on<SelectDate>(_onSelectDate);
     on<PageChanged>(_onPageChanged);
+
+    _schedulesChangedSub = _calendarRepository.onSchedulesChanged.listen((_) {
+      if (!isClosed) {
+        add(RefreshSchedules());
+      }
+    });
   }
 
   /// Handle load schedules
@@ -43,6 +53,29 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
     } catch (e) {
       AppLogger().debug('Agrinova', 'CalendarBloc Error: $e');
       emit(CalendarError(message: e.toString()));
+    }
+  }
+
+  /// Handle silent refresh setelah sinkronisasi selesai
+  Future<void> _onRefreshSchedules(
+    RefreshSchedules event,
+    Emitter<CalendarState> emit,
+  ) async {
+    try {
+      final schedules = await _calendarRepository.fetchSchedules();
+      final currentState = state;
+      if (currentState is CalendarLoaded) {
+        emit(currentState.copyWith(schedules: schedules));
+      } else {
+        final now = DateTime.now();
+        emit(CalendarLoaded(
+          schedules: schedules,
+          selectedDate: now,
+          focusedDate: now,
+        ));
+      }
+    } catch (e) {
+      AppLogger().debug('Agrinova', 'CalendarBloc Refresh Error: $e');
     }
   }
 
@@ -187,5 +220,11 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
         focusedDate: event.focusedDay,
       ));
     }
+  }
+
+  @override
+  Future<void> close() {
+    _schedulesChangedSub?.cancel();
+    return super.close();
   }
 }

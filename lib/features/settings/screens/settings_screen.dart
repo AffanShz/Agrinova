@@ -4,6 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:agrinova/core/constants/colors.dart';
 import 'package:agrinova/core/services/cache_service.dart';
+import 'package:agrinova/data/repositories/calendar_repository.dart';
 import 'package:agrinova/features/settings/screens/profile_screen.dart';
 import 'package:agrinova/logic/app_lifecycle/app_bloc.dart';
 
@@ -19,17 +20,29 @@ import 'dart:async';
 import 'package:agrinova/core/services/app_logger.dart';
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key});
+  final CacheService? cacheService;
+  final Future<void> Function()? signOutOverride;
+  final String? Function()? activeUserIdOverride;
+  final Duration logoutSyncTimeout;
+
+  const SettingsScreen({
+    super.key,
+    this.cacheService,
+    this.signOutOverride,
+    this.activeUserIdOverride,
+    this.logoutSyncTimeout = const Duration(seconds: 3),
+  });
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  final CacheService _cacheService = CacheService();
+  late final CacheService _cacheService;
   StreamSubscription<Map<String, String?>>? _profileSubscription;
   StreamSubscription<Map<String, dynamic>>? _subscriptionSubscription;
   bool _offlineMode = false;
+  bool _isLoggingOut = false;
   String _userName = '';
   String? _userImagePath;
   bool _isPremiumActive = false;
@@ -39,6 +52,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    _cacheService = widget.cacheService ?? CacheService();
     _loadOfflineMode();
     _loadSubscription();
     _listenToProfileChanges();
@@ -99,7 +113,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _toggleOfflineMode(bool value) async {
-    await _cacheService.setOfflineMode(value);
+    try {
+      context.read<AppBloc>().add(ToggleOfflineMode(offlineMode: value));
+    } catch (_) {
+      await _cacheService.setOfflineMode(value);
+    }
     if (!mounted) return;
     setState(() {
       _offlineMode = value;
@@ -113,6 +131,118 @@ class _SettingsScreenState extends State<SettingsScreen> {
       type: value ? ToastType.warning : ToastType.success,
       icon: value ? Icons.cloud_off : Icons.cloud_done,
     );
+  }
+
+  String? _resolveActiveUserId() {
+    if (widget.activeUserIdOverride != null) {
+      return widget.activeUserIdOverride!();
+    }
+    try {
+      return Supabase.instance.client.auth.currentUser?.id;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _handleLogout() async {
+    if (_isLoggingOut) return;
+    setState(() => _isLoggingOut = true);
+
+    try {
+      CalendarRepository? calendarRepo;
+      try {
+        calendarRepo = context.read<CalendarRepository>();
+      } catch (_) {}
+
+      final activeUserId = _resolveActiveUserId();
+
+      // Jika sedang online, coba sinkronisasi maksimal 3 detik sebelum keluar
+      if (!_cacheService.getOfflineMode() && calendarRepo != null) {
+        try {
+          await calendarRepo
+              .syncPendingSchedules()
+              .timeout(widget.logoutSyncTimeout);
+        } catch (e) {
+          AppLogger().debug('Agrinova', 'Sync sebelum logout selesai/timeout: $e');
+        }
+      }
+
+      if (!mounted) return;
+
+      final pendingCount =
+          calendarRepo?.countUnsyncedSchedules(userId: activeUserId) ?? 0;
+
+      if (pendingCount > 0) {
+        final shouldLogout = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Jadwal Belum Tersimpan'),
+            content: Text(
+              'Ada $pendingCount jadwal yang belum tersimpan di server. '
+              'Jika Anda keluar sekarang, perubahan tersebut akan dihapus dari perangkat ini.',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Batal'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.red,
+                  foregroundColor: Colors.white,
+                ),
+                child: const Text('Tetap Keluar'),
+              ),
+            ],
+          ),
+        );
+
+        if (shouldLogout != true) {
+          return;
+        }
+      }
+
+      if (widget.signOutOverride != null) {
+        try {
+          await widget.signOutOverride!();
+        } catch (e) {
+          AppLogger().debug('Agrinova', 'Sign out error: $e');
+        }
+      } else {
+        try {
+          await Supabase.instance.client.auth.signOut();
+        } catch (e) {
+          AppLogger().debug('Agrinova', 'Sign out error (fallback local): $e');
+          try {
+            await Supabase.instance.client.auth
+                .signOut(scope: SignOutScope.local);
+          } catch (_) {}
+        }
+      }
+
+      // Hapus jadwal akun aktif & batalkan notifikasi kalender
+      await calendarRepo?.clearSchedulesForLogout(userId: activeUserId);
+
+      // Bersihkan cache lokal (pertahankan data pending milik akun lain)
+      try {
+        await _cacheService.clearAllCache(
+          preserveOtherUsersPendingSchedulesForUserId: activeUserId,
+        );
+      } catch (e) {
+        AppLogger().debug('Agrinova', 'Clear cache error: $e');
+      }
+
+      if (mounted) {
+        try {
+          context.read<AppBloc>().add(AppLoggedOut());
+        } catch (_) {}
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isLoggingOut = false);
+      }
+    }
   }
 
   @override
@@ -276,17 +406,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     'settings.logout'.tr(),
                     style: const TextStyle(color: Colors.red),
                   ),
-                  onTap: () async {
-                    try {
-                      await Supabase.instance.client.auth.signOut();
-                      await CacheService().clearAllCache();
-                    } catch (e) {
-                      AppLogger().debug('Agrinova', 'Sign out error: $e');
-                    }
-                    if (context.mounted) {
-                      context.read<AppBloc>().add(AppLoggedOut());
-                    }
-                  },
+                  onTap: _isLoggingOut ? null : _handleLogout,
                 ),
               ]),
               const SizedBox(height: 24),
@@ -661,12 +781,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _buildSettingsCard(List<Widget> children) {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
+    return Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade200),
+        side: BorderSide(color: Colors.grey.shade200),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(children: children),
     );
   }

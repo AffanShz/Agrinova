@@ -12,10 +12,44 @@ class NotificationScheduler {
   static final NotificationScheduler _instance =
       NotificationScheduler._internal();
   factory NotificationScheduler() => _instance;
-  NotificationScheduler._internal();
+  NotificationScheduler._internal()
+      : _settingsProvider = null,
+        _getPendingIds = null,
+        _scheduleCallback = null,
+        _cancelCallback = null,
+        _nowProvider = null;
+
+  @visibleForTesting
+  NotificationScheduler.forTesting({
+    required NotificationSettings Function() settingsProvider,
+    required Future<List<int>> Function() getPendingIds,
+    required Future<void> Function({
+      required int id,
+      required String title,
+      required String body,
+      required DateTime scheduledDate,
+    }) scheduleNotification,
+    required Future<void> Function(int id) cancelNotification,
+    DateTime Function()? nowProvider,
+  })  : _settingsProvider = settingsProvider,
+        _getPendingIds = getPendingIds,
+        _scheduleCallback = scheduleNotification,
+        _cancelCallback = cancelNotification,
+        _nowProvider = nowProvider;
 
   final NotificationService _notificationService = NotificationService();
   final CacheService _cacheService = CacheService();
+
+  final NotificationSettings Function()? _settingsProvider;
+  final Future<List<int>> Function()? _getPendingIds;
+  final Future<void> Function({
+    required int id,
+    required String title,
+    required String body,
+    required DateTime scheduledDate,
+  })? _scheduleCallback;
+  final Future<void> Function(int id)? _cancelCallback;
+  final DateTime Function()? _nowProvider;
 
   // Notification IDs (90000+ for system alerts to avoid collision with calendar IDs 100000+)
   static const int _morningBriefingId = 90000;
@@ -25,8 +59,27 @@ class NotificationScheduler {
   static const int _smartWateringId = 90004;
   static const int _pestWarningId = 90005;
 
+  static const int calendarNotificationIdBase = 100000;
+  static const Set<int> _protectedSystemIds = {
+    _morningBriefingId,
+    _heavyRainAlertId,
+    _strongWindAlertId,
+    _thunderstormAlertId,
+    _smartWateringId,
+    _pestWarningId,
+    9999,
+  };
+
+  static int calendarNotificationId(int scheduleId, int slot) =>
+      calendarNotificationIdBase + scheduleId * 10 + slot;
+
+  static int legacyCalendarNotificationId(int scheduleId, int slot) =>
+      scheduleId * 10 + slot;
+
   /// Get current notification settings
   NotificationSettings getSettings() {
+    final provider = _settingsProvider;
+    if (provider != null) return provider();
     return _cacheService.getNotificationSettings();
   }
 
@@ -250,58 +303,216 @@ class NotificationScheduler {
     }
   }
 
-  /// Schedule calendar-based reminders for a planting schedule
-  Future<void> scheduleCalendarReminders({
+  Future<List<int>> _fetchPendingNotificationIds() async {
+    final getPending = _getPendingIds;
+    if (getPending != null) {
+      return getPending();
+    }
+    try {
+      final pending = await _notificationService.getPendingNotifications();
+      return pending.map((e) => e.id).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _scheduleCalendarNotification({
+    required int id,
+    required String title,
+    required String body,
+    required DateTime scheduledDate,
+  }) async {
+    final scheduleCb = _scheduleCallback;
+    if (scheduleCb != null) {
+      await scheduleCb(
+        id: id,
+        title: title,
+        body: body,
+        scheduledDate: scheduledDate,
+      );
+      return;
+    }
+    await _notificationService.scheduleNotification(
+      id: id,
+      title: title,
+      body: body,
+      scheduledDate: scheduledDate,
+    );
+  }
+
+  Future<void> _cancelCalendarNotification(int id) async {
+    if (_protectedSystemIds.contains(id)) return;
+    final cancelCb = _cancelCallback;
+    if (cancelCb != null) {
+      await cancelCb(id);
+      return;
+    }
+    await _notificationService.cancelNotification(id);
+  }
+
+  DateTime _now() {
+    final provider = _nowProvider;
+    return provider != null ? provider() : DateTime.now();
+  }
+
+  /// Jalur tunggal rekonsiliasi pengingat kalender tanam.
+  ///
+  /// - Menggunakan ID `100000 + id * 10 + 0/1/2`.
+  /// - Membatalkan pengingat kalender lama/usang termasuk ID legacy `id * 10 + 0/1/2`.
+  /// - Menghormati pengaturan notifikasi user.
+  /// - Tidak pernah menyentuh notifikasi fitur lain (90000-90005, 9999, dll).
+  Future<void> reconcileCalendarReminders(
+    List<Map<String, dynamic>> activeSchedules, {
+    Iterable<int> knownScheduleIds = const [],
+  }) async {
+    final idsToCancel = <int>{};
+
+    // 1. Batalkan semua pending notification di rentang kalender (100000+)
+    final pendingIds = await _fetchPendingNotificationIds();
+    for (final pid in pendingIds) {
+      if (pid >= calendarNotificationIdBase) {
+        idsToCancel.add(pid);
+      }
+    }
+
+    // 2. Kumpulkan ID jadwal yang dikenal + aktif untuk membersihkan ID baru & legacy
+    final allScheduleIds = <int>{...knownScheduleIds};
+    for (final schedule in activeSchedules) {
+      final rawId = schedule['id'];
+      if (rawId is int) {
+        allScheduleIds.add(rawId);
+      }
+    }
+
+    for (final scheduleId in allScheduleIds) {
+      for (int slot = 0; slot < 3; slot++) {
+        idsToCancel.add(calendarNotificationId(scheduleId, slot));
+        final legacyId = legacyCalendarNotificationId(scheduleId, slot);
+        if (legacyId >= 0 &&
+            legacyId < _morningBriefingId &&
+            !_protectedSystemIds.contains(legacyId)) {
+          idsToCancel.add(legacyId);
+        }
+      }
+    }
+
+    for (final id in idsToCancel) {
+      try {
+        await _cancelCalendarNotification(id);
+      } catch (e) {
+        AppLogger().warning(
+          'NotificationScheduler',
+          'Gagal membatalkan notifikasi kalender id=$id',
+          e,
+        );
+      }
+    }
+
+    // 3. Jadwalkan ulang seluruh pengingat aktif yang masih di masa depan
+    final settings = getSettings();
+    final now = _now();
+
+    for (final schedule in activeSchedules) {
+      final scheduleId = schedule['id'];
+      if (scheduleId is! int) continue;
+
+      final plantName =
+          schedule['nama_tanaman']?.toString().trim().isNotEmpty == true
+              ? schedule['nama_tanaman'].toString().trim()
+              : 'Kegiatan Pertanian';
+      final rawDate = schedule['tanggal_tanam']?.toString();
+      if (rawDate == null || rawDate.isEmpty) continue;
+
+      final parsed = DateTime.tryParse(rawDate);
+      if (parsed == null) continue;
+      final localDateTime = parsed.toLocal();
+
+      await _scheduleRemindersForEntry(
+        scheduleId: scheduleId,
+        plantName: plantName,
+        scheduledDateTime: localDateTime,
+        settings: settings,
+        now: now,
+      );
+    }
+  }
+
+  Future<void> _scheduleRemindersForEntry({
     required int scheduleId,
     required String plantName,
     required DateTime scheduledDateTime,
+    required NotificationSettings settings,
+    required DateTime now,
   }) async {
-    final settings = getSettings();
-    final notif = _notificationService;
+    final timeFormatted =
+        '${scheduledDateTime.hour.toString().padLeft(2, '0')}:'
+        '${scheduledDateTime.minute.toString().padLeft(2, '0')}';
 
-    // 1 day before
+    // Slot 0: 1 day before
     if (settings.reminder1DayBefore) {
       final reminderTime = scheduledDateTime.subtract(const Duration(days: 1));
-      if (reminderTime.isAfter(DateTime.now())) {
-        await notif.scheduleNotification(
-          id: 100000 + scheduleId * 10 + 0,
+      if (reminderTime.isAfter(now)) {
+        await _scheduleCalendarNotification(
+          id: calendarNotificationId(scheduleId, 0),
           title: '📅 Pengingat Besok',
-          body: 'Besok: $plantName',
+          body: 'Besok jam $timeFormatted ada kegiatan: $plantName',
           scheduledDate: reminderTime,
         );
       }
     }
 
-    // 1 hour before
+    // Slot 1: 1 hour before
     if (settings.reminder1HourBefore) {
       final reminderTime = scheduledDateTime.subtract(const Duration(hours: 1));
-      if (reminderTime.isAfter(DateTime.now())) {
-        await notif.scheduleNotification(
-          id: 100000 + scheduleId * 10 + 1,
+      if (reminderTime.isAfter(now)) {
+        await _scheduleCalendarNotification(
+          id: calendarNotificationId(scheduleId, 1),
           title: '⏰ 1 Jam Lagi!',
-          body: '$plantName dalam 1 jam',
+          body: '1 jam lagi jam $timeFormatted ada kegiatan: $plantName',
           scheduledDate: reminderTime,
         );
       }
     }
 
-    // At scheduled time
+    // Slot 2: At scheduled time
     if (settings.reminderAtTime) {
-      if (scheduledDateTime.isAfter(DateTime.now())) {
-        await notif.scheduleNotification(
-          id: 100000 + scheduleId * 10 + 2,
-          title: '🌱 Waktunya Kegiatan!',
-          body: 'Sekarang: $plantName',
+      if (scheduledDateTime.isAfter(now)) {
+        await _scheduleCalendarNotification(
+          id: calendarNotificationId(scheduleId, 2),
+          title: '🌱 Waktunya: $plantName',
+          body: 'Sekarang saatnya kegiatan $plantName.',
           scheduledDate: scheduledDateTime,
         );
       }
     }
   }
 
-  /// Cancel all calendar reminders for a schedule
+  /// Schedule calendar-based reminders for a planting schedule
+  Future<void> scheduleCalendarReminders({
+    required int scheduleId,
+    required String plantName,
+    required DateTime scheduledDateTime,
+  }) async {
+    await cancelCalendarReminders(scheduleId);
+    await _scheduleRemindersForEntry(
+      scheduleId: scheduleId,
+      plantName: plantName,
+      scheduledDateTime: scheduledDateTime.toLocal(),
+      settings: getSettings(),
+      now: _now(),
+    );
+  }
+
+  /// Cancel all calendar reminders for a schedule (current + legacy IDs)
   Future<void> cancelCalendarReminders(int scheduleId) async {
-    await _notificationService.cancelNotification(100000 + scheduleId * 10 + 0);
-    await _notificationService.cancelNotification(100000 + scheduleId * 10 + 1);
-    await _notificationService.cancelNotification(100000 + scheduleId * 10 + 2);
+    for (int slot = 0; slot < 3; slot++) {
+      await _cancelCalendarNotification(calendarNotificationId(scheduleId, slot));
+      final legacyId = legacyCalendarNotificationId(scheduleId, slot);
+      if (legacyId >= 0 &&
+          legacyId < _morningBriefingId &&
+          !_protectedSystemIds.contains(legacyId)) {
+        await _cancelCalendarNotification(legacyId);
+      }
+    }
   }
 }

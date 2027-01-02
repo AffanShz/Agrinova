@@ -7,6 +7,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:agrinova/core/services/cache_service.dart';
 import 'package:agrinova/core/services/connectivity_service.dart';
 import 'package:agrinova/core/services/app_logger.dart';
+import 'package:agrinova/data/repositories/calendar_repository.dart';
 
 part 'app_event.dart';
 part 'app_state.dart';
@@ -15,12 +16,15 @@ part 'app_state.dart';
 /// Termasuk: inisialisasi, monitoring koneksi, dan offline mode
 class AppBloc extends Bloc<AppEvent, AppState> {
   final CacheService _cacheService;
+  final CalendarRepository? _calendarRepository;
   final ConnectivityService _connectivityService = ConnectivityService();
   StreamSubscription<bool>? _connectivitySubscription;
 
   AppBloc({
     required CacheService cacheService,
+    CalendarRepository? calendarRepository,
   })  : _cacheService = cacheService,
+        _calendarRepository = calendarRepository,
         super(AppInitial()) {
     on<AppStarted>(_onAppStarted);
     on<ConnectivityChanged>(_onConnectivityChanged);
@@ -29,6 +33,23 @@ class AppBloc extends Bloc<AppEvent, AppState> {
     on<AppLoggedIn>(_onAppLoggedIn);
     on<AppLoggedOut>(_onAppLoggedOut);
     on<AppResumed>(_onAppResumed);
+  }
+
+  void _triggerScheduleSyncIfOnline({
+    required bool isConnected,
+    required bool offlineModeEnabled,
+  }) {
+    final repo = _calendarRepository;
+    if (repo == null || !isConnected || offlineModeEnabled) return;
+    unawaited(
+      repo.syncPendingSchedules().catchError((Object e) {
+        AppLogger().debug(
+          'Agrinova',
+          'AppBloc: Schedule sync gagal di latar belakang: $e',
+        );
+        return 0;
+      }),
+    );
   }
 
   /// Handle aplikasi pertama kali dimulai
@@ -73,8 +94,12 @@ class AppBloc extends Bloc<AppEvent, AppState> {
         ));
         AppLogger().debug('Agrinova',
             'AppBloc: App ready. Connected: $isConnected, Offline mode: $offlineModeEnabled');
-        // Sinkronkan subscription dari server di latar belakang saat startup
+        // Sinkronkan subscription & jadwal dari server di latar belakang saat startup
         unawaited(_cacheService.syncSubscriptionFromServer());
+        _triggerScheduleSyncIfOnline(
+          isConnected: isConnected,
+          offlineModeEnabled: offlineModeEnabled,
+        );
       } else {
         emit(AppLogin());
         AppLogger().debug('Agrinova', 'AppBloc: No authenticated user, showing login screen.');
@@ -96,6 +121,12 @@ class AppBloc extends Bloc<AppEvent, AppState> {
     if (currentState is AppReady) {
       emit(currentState.copyWith(isConnected: event.isConnected));
       AppLogger().debug('Agrinova', 'AppBloc: Connectivity changed to ${event.isConnected}');
+      if (event.isConnected) {
+        _triggerScheduleSyncIfOnline(
+          isConnected: true,
+          offlineModeEnabled: currentState.offlineModeEnabled,
+        );
+      }
     }
   }
 
@@ -110,6 +141,12 @@ class AppBloc extends Bloc<AppEvent, AppState> {
       await _cacheService.setOfflineMode(event.offlineMode);
       emit(currentState.copyWith(offlineModeEnabled: event.offlineMode));
       AppLogger().debug('Agrinova', 'AppBloc: Offline mode set to ${event.offlineMode}');
+      if (!event.offlineMode) {
+        _triggerScheduleSyncIfOnline(
+          isConnected: currentState.isConnected,
+          offlineModeEnabled: false,
+        );
+      }
     }
   }
 
@@ -136,6 +173,10 @@ class AppBloc extends Bloc<AppEvent, AppState> {
     ));
     AppLogger().debug('Agrinova', 'AppBloc: User logged in, app ready.');
     unawaited(_cacheService.syncSubscriptionFromServer());
+    _triggerScheduleSyncIfOnline(
+      isConnected: isConnected,
+      offlineModeEnabled: offlineModeEnabled,
+    );
   }
 
   /// Handle user logout
@@ -164,8 +205,15 @@ class AppBloc extends Bloc<AppEvent, AppState> {
         AppLogger().debug('Agrinova', 'AppBloc: Session revoked, showing login screen.');
         emit(AppLogin());
       } else {
-        // Sync subscription dari database saat app aktif kembali
+        // Sync subscription & jadwal dari database saat app aktif kembali
         unawaited(_cacheService.syncSubscriptionFromServer());
+        final current = state;
+        if (current is AppReady) {
+          _triggerScheduleSyncIfOnline(
+            isConnected: current.isConnected,
+            offlineModeEnabled: current.offlineModeEnabled,
+          );
+        }
       }
     } on AuthException catch (e) {
       // Refresh token ditolak server -> sesi dicabut / kedaluwarsa permanen

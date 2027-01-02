@@ -11,6 +11,10 @@ abstract class CalendarEvent extends Equatable {
 /// Event untuk memuat jadwal (saat init)
 class LoadSchedules extends CalendarEvent {}
 
+/// Event internal untuk menyegarkan jadwal dari Hive setelah sinkronisasi
+/// tanpa menampilkan spinner loading.
+class RefreshSchedules extends CalendarEvent {}
+
 /// Event untuk menambah jadwal baru
 class AddSchedule extends CalendarEvent {
   final String namaTanaman;

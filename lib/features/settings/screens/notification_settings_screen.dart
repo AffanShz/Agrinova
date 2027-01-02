@@ -1,11 +1,13 @@
 // lib/features/settings/screens/notification_settings_screen.dart
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:agrinova/core/constants/colors.dart';
 import 'package:agrinova/core/services/cache_service.dart';
 import 'package:agrinova/core/services/notification_scheduler.dart';
 import 'package:agrinova/data/models/notification_settings.dart';
+import 'package:agrinova/data/repositories/calendar_repository.dart';
 import 'package:agrinova/widgets/custom_time_picker.dart';
 
 class NotificationSettingsScreen extends StatefulWidget {
@@ -44,6 +46,13 @@ class _NotificationSettingsScreenState
       await _scheduler.scheduleMorningBriefing();
     } else {
       await _scheduler.cancelMorningBriefing();
+    }
+
+    // Rekonsiliasi pengingat kalender agar mengikuti preferensi terbaru
+    if (mounted) {
+      try {
+        await context.read<CalendarRepository>().reconcileNotifications();
+      } catch (_) {}
     }
   }
 
