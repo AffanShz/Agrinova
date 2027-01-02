@@ -1,8 +1,8 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:agrinova/core/services/cache_service.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 /// Jenis patogen atau organisme pengganggu tanaman (OPT) untuk menentukan
 /// kategori produk yang boleh direkomendasikan.
@@ -1031,7 +1031,7 @@ class DrugRepository {
     try {
       return _cacheService.getCachedDrugs(expectedVersion: expectedVersion);
     } catch (e) {
-      debugPrint('DrugRepository: Cache read unavailable: $e');
+      AppLogger().warning('DrugRepository', 'Cache read unavailable', e);
       return null;
     }
   }
@@ -1051,7 +1051,7 @@ class DrugRepository {
         catalogVersion: catalogVersion,
       );
     } catch (e) {
-      debugPrint('DrugRepository: Cache write unavailable: $e');
+      AppLogger().warning('DrugRepository', 'Cache write unavailable', e);
     }
   }
 
@@ -1109,8 +1109,10 @@ class DrugRepository {
       if (cached != null && cached.isNotEmpty) {
         final filtered = _normalizeAndFilter(cached);
         _cachedDrugs = filtered;
-        debugPrint(
-            'DrugRepository: Loaded ${filtered.length} drugs from Hive cache');
+        AppLogger().debug(
+          'DrugRepository',
+          'Loaded ${filtered.length} drugs from Hive cache',
+        );
         return filtered;
       }
     }
@@ -1122,8 +1124,10 @@ class DrugRepository {
       if (cached != null && cached.isNotEmpty) {
         final filtered = _normalizeAndFilter(cached);
         _cachedDrugs = filtered;
-        debugPrint(
-            'DrugRepository: Offline mode active, loaded ${filtered.length} drugs from cache');
+        AppLogger().debug(
+          'DrugRepository',
+          'Offline mode active, loaded ${filtered.length} drugs from cache',
+        );
         return filtered;
       }
     }
@@ -1142,11 +1146,13 @@ class DrugRepository {
       await _writeCachedDrugs(drugs);
 
       _cachedDrugs = drugs;
-      debugPrint(
-          'DrugRepository: Loaded ${drugs.length} drugs from asset & saved to Hive cache');
+      AppLogger().debug(
+        'DrugRepository',
+        'Loaded ${drugs.length} drugs from asset & saved to Hive cache',
+      );
       return drugs;
     } catch (e) {
-      debugPrint('DrugRepository error: $e');
+      AppLogger().warning('DrugRepository', 'DrugRepository error', e);
       final cached = _readCachedDrugs(expectedVersion: catalogVersion);
       if (cached != null && cached.isNotEmpty) {
         final filtered = _normalizeAndFilter(cached);

@@ -1,7 +1,7 @@
-import 'package:flutter/foundation.dart';
 import 'package:agrinova/data/datasources/weather_service.dart';
 import 'package:agrinova/data/datasources/location_service.dart';
 import 'package:agrinova/core/services/cache_service.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 /// Sumber data cuaca untuk membedakan data live API, cache offline, atau tidak tersedia
 enum WeatherDataSource {
@@ -70,14 +70,14 @@ class WeatherRepository {
 
     if (offlineMode) {
       if (cachedWeather != null) {
-        debugPrint('WeatherRepository: Offline mode, returning cached weather');
+        AppLogger().debug('WeatherRepository', 'Offline mode, returning cached weather');
         return WeatherResult<Map<String, dynamic>?>(
           data: cachedWeather,
           source: WeatherDataSource.cached,
           fetchedAt: cacheTime,
         );
       }
-      debugPrint('WeatherRepository: Offline mode and weather cache is empty');
+      AppLogger().debug('WeatherRepository', 'Offline mode and weather cache is empty');
       return const WeatherResult<Map<String, dynamic>?>(
         data: null,
         source: WeatherDataSource.unavailable,
@@ -98,7 +98,7 @@ class WeatherRepository {
           fetchedAt: cacheTime,
         );
       }
-      debugPrint('WeatherRepository: No GPS or cached coordinates available');
+      AppLogger().debug('WeatherRepository', 'No GPS or cached coordinates available');
       return const WeatherResult<Map<String, dynamic>?>(
         data: null,
         source: WeatherDataSource.unavailable,
@@ -118,7 +118,7 @@ class WeatherRepository {
         fetchedAt: DateTime.now(),
       );
     } catch (e) {
-      debugPrint('WeatherRepository: API error - $e');
+      AppLogger().warning('WeatherRepository', 'API error', e);
 
       // Fallback ke cache jika API gagal
       if (cachedWeather != null) {
@@ -148,14 +148,14 @@ class WeatherRepository {
 
     if (offlineMode) {
       if (cachedForecast != null) {
-        debugPrint('WeatherRepository: Offline mode, returning cached forecast');
+        AppLogger().debug('WeatherRepository', 'Offline mode, returning cached forecast');
         return WeatherResult<List<dynamic>>(
           data: cachedForecast,
           source: WeatherDataSource.cached,
           fetchedAt: cacheTime,
         );
       }
-      debugPrint('WeatherRepository: Offline mode and forecast cache is empty');
+      AppLogger().debug('WeatherRepository', 'Offline mode and forecast cache is empty');
       return const WeatherResult<List<dynamic>>(
         data: [],
         source: WeatherDataSource.unavailable,
@@ -176,7 +176,7 @@ class WeatherRepository {
           fetchedAt: cacheTime,
         );
       }
-      debugPrint('WeatherRepository: No GPS or cached coordinates available for forecast');
+      AppLogger().debug('WeatherRepository', 'No GPS or cached coordinates available for forecast');
       return const WeatherResult<List<dynamic>>(
         data: [],
         source: WeatherDataSource.unavailable,
@@ -196,7 +196,7 @@ class WeatherRepository {
         fetchedAt: DateTime.now(),
       );
     } catch (e) {
-      debugPrint('WeatherRepository: API error - $e');
+      AppLogger().warning('WeatherRepository', 'API error', e);
 
       // Fallback ke cache jika API gagal
       if (cachedForecast != null) {
@@ -243,7 +243,7 @@ class WeatherRepository {
         'short': shortStr,
       };
     } catch (e) {
-      debugPrint('WeatherRepository: Location error - $e');
+      AppLogger().warning('WeatherRepository', 'Location error', e);
       final cachedFull = _cacheService.getCachedDetailedLocation();
       final cachedShort = _cacheService.getCachedShortLocation();
       final normalizedFull =

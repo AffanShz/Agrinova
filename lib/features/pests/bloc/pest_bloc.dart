@@ -1,8 +1,8 @@
 import 'package:equatable/equatable.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:agrinova/data/repositories/pest_repository.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 part 'pest_event.dart';
 part 'pest_state.dart';
@@ -35,7 +35,7 @@ class PestBloc extends Bloc<PestEvent, PestState> {
         filteredPests: pests,
       ));
     } catch (e) {
-      debugPrint('PestBloc Error: $e');
+      AppLogger().debug('Agrinova', 'PestBloc Error: $e');
       emit(PestError(message: e.toString()));
     }
   }
@@ -67,7 +67,7 @@ class PestBloc extends Bloc<PestEvent, PestState> {
         searchQuery: query,
       ));
     } catch (e) {
-      debugPrint('PestBloc Refresh Error: $e');
+      AppLogger().debug('Agrinova', 'PestBloc Refresh Error: $e');
       // Tetap di state sekarang jika refresh gagal
     }
   }

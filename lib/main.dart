@@ -44,17 +44,11 @@ import 'package:agrinova/features/onboarding/screens/onboarding_screen.dart';
 import 'package:agrinova/features/auth/screens/login_screen.dart';
 import 'package:agrinova/widgets/main_screen.dart';
 import 'package:agrinova/widgets/app_toast.dart';
+import 'package:agrinova/widgets/storage_recovery_app.dart';
 
 bool appStartedOffline = false;
 
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
-  AppLogger.initCrashReporting();
-  await EasyLocalization.ensureInitialized();
-
-  assert(EnvConfig.validateHttpsUrls(), 'Security Warning: All base URLs must use HTTPS scheme');
-
-  await CacheService.init();
+Future<void> _initializeAppServices() async {
   await NotificationService().init();
 
   // Inisialisasi Background Service (hanya untuk mobile platforms)
@@ -78,24 +72,57 @@ Future<void> main() async {
     ).timeout(const Duration(seconds: 10));
     appStartedOffline = false;
   } on TimeoutException {
-    debugPrint('Supabase initialization timeout - continuing offline');
+    AppLogger().debug('Agrinova', 'Supabase initialization timeout - continuing offline');
     appStartedOffline = true;
     CacheService().setConnected(false);
   } catch (e) {
-    debugPrint('Supabase initialization error: $e - continuing offline');
+    AppLogger().debug('Agrinova', 'Supabase initialization error: $e - continuing offline');
     appStartedOffline = true;
     CacheService().setConnected(false);
   }
+}
 
-  runApp(
-    EasyLocalization(
-      supportedLocales: const [Locale('id'), Locale('en')],
-      path: 'assets/translations',
-      fallbackLocale: const Locale('id'),
-      startLocale: const Locale('id'),
-      child: const MainApp(),
-    ),
+Widget _buildNormalApp() {
+  return EasyLocalization(
+    supportedLocales: const [Locale('id'), Locale('en')],
+    path: 'assets/translations',
+    fallbackLocale: const Locale('id'),
+    startLocale: const Locale('id'),
+    child: const MainApp(),
   );
+}
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  AppLogger.initCrashReporting();
+  await EasyLocalization.ensureInitialized();
+
+  assert(EnvConfig.validateHttpsUrls(), 'Security Warning: All base URLs must use HTTPS scheme');
+
+  try {
+    await CacheService.init();
+  } catch (e, stack) {
+    AppLogger().error('Main', 'Storage initialization failed', e, stack);
+    runApp(
+      StorageRecoveryApp(
+        initialError: e,
+        onRetry: () async {
+          await CacheService.init();
+          await _initializeAppServices();
+        },
+        onResetLocalData: () async {
+          await CacheService.resetLocalDataAndReinit();
+          await _initializeAppServices();
+        },
+        appBuilder: _buildNormalApp,
+      ),
+    );
+    return;
+  }
+
+  await _initializeAppServices();
+
+  runApp(_buildNormalApp());
 }
 
 class MainApp extends StatelessWidget {

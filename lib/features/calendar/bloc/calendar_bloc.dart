@@ -1,8 +1,8 @@
 import 'package:equatable/equatable.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:agrinova/data/repositories/calendar_repository.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 part 'calendar_event.dart';
 part 'calendar_state.dart';
@@ -41,7 +41,7 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
         focusedDate: now,
       ));
     } catch (e) {
-      debugPrint('CalendarBloc Error: $e');
+      AppLogger().debug('Agrinova', 'CalendarBloc Error: $e');
       emit(CalendarError(message: e.toString()));
     }
   }
@@ -89,7 +89,7 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
         focusedDate: focusedDate,
       ));
     } catch (e) {
-      debugPrint('CalendarBloc Add Error: $e');
+      AppLogger().debug('Agrinova', 'CalendarBloc Add Error: $e');
       emit(CalendarError(message: 'Gagal menambah jadwal: $e'));
     }
   }
@@ -136,7 +136,7 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
         focusedDate: focusedDate,
       ));
     } catch (e) {
-      debugPrint('CalendarBloc Update Error: $e');
+      AppLogger().debug('Agrinova', 'CalendarBloc Update Error: $e');
       emit(CalendarError(message: 'Gagal mengupdate jadwal: $e'));
     }
   }
@@ -157,7 +157,7 @@ class CalendarBloc extends Bloc<CalendarEvent, CalendarState> {
         emit(currentState.copyWith(schedules: schedules));
       }
     } catch (e) {
-      debugPrint('CalendarBloc Delete Error: $e');
+      AppLogger().debug('Agrinova', 'CalendarBloc Delete Error: $e');
       emit(CalendarError(message: 'Gagal menghapus jadwal: $e'));
     }
   }

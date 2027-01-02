@@ -6,6 +6,7 @@ import 'package:easy_localization/easy_localization.dart';
 import 'package:agrinova/data/repositories/weather_repository.dart';
 import 'package:agrinova/core/services/cache_service.dart';
 import 'package:agrinova/features/weather/widgets/weather_widgets.dart';
+import 'package:agrinova/core/services/app_logger.dart';
 
 class WeatherDetailScreen extends StatefulWidget {
   final CacheService? cacheService;
@@ -130,7 +131,7 @@ class _WeatherDetailScreenState extends State<WeatherDetailScreen> {
           }
         }
       } catch (e) {
-        debugPrint("Location error in WeatherDetail: $e");
+        AppLogger().warning('WeatherDetailScreen', 'Location error in WeatherDetail', e);
       }
 
       final bundle = await _weatherRepository.fetchWeatherBundle(
@@ -162,7 +163,7 @@ class _WeatherDetailScreenState extends State<WeatherDetailScreen> {
         }
       }
     } catch (e) {
-      debugPrint("Weather fetch error: $e");
+      AppLogger().warning('WeatherDetailScreen', 'Weather fetch error', e);
       if (currentWeather == null && mounted) {
         setState(() {
           dataSource = WeatherDataSource.unavailable;

@@ -1,12 +1,13 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:agrinova/core/services/secure_storage_config.dart';
 
 /// LocalStorage berbasis flutter_secure_storage untuk menyimpan session
 /// Supabase (JWT + refresh token) secara terenkripsi (Android Keystore /
 /// iOS Keychain), menggantikan SharedPreferences yang menyimpan plaintext.
 class SecureLocalStorage extends LocalStorage {
   SecureLocalStorage({FlutterSecureStorage? storage})
-      : _storage = storage ?? const FlutterSecureStorage();
+      : _storage = storage ?? createHardenedSecureStorage();
 
   final FlutterSecureStorage _storage;
 
