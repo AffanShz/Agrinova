@@ -804,29 +804,32 @@ class CacheService {
     await _locationBox.clear();
 
     final scheduleBox = Hive.box(_plantingScheduleBoxName);
-    if (preserveOtherUsersPendingSchedulesForUserId == null) {
-      await scheduleBox.clear();
-    } else {
-      final keysToDelete = <dynamic>[];
-      for (final entry in scheduleBox.toMap().entries) {
-        final raw = entry.value;
-        if (raw is! Map) {
-          keysToDelete.add(entry.key);
-          continue;
-        }
-        final owner = raw['owner_user_id']?.toString();
-        final state = raw['sync_state']?.toString();
-        final isPendingOtherUser = owner != null &&
-            owner.isNotEmpty &&
-            owner != preserveOtherUsersPendingSchedulesForUserId &&
-            (state == 'pending_upsert' || state == 'pending_delete');
-        if (!isPendingOtherUser) {
-          keysToDelete.add(entry.key);
-        }
+    final explicitUserId = preserveOtherUsersPendingSchedulesForUserId?.trim();
+    final lastUserId = _settingsBox.get('lastScheduleUserId')?.toString().trim();
+    final effectiveUserId = (explicitUserId != null && explicitUserId.isNotEmpty)
+        ? explicitUserId
+        : (lastUserId != null && lastUserId.isNotEmpty ? lastUserId : null);
+
+    final keysToDelete = <dynamic>[];
+    for (final entry in scheduleBox.toMap().entries) {
+      final raw = entry.value;
+      if (raw is! Map) {
+        keysToDelete.add(entry.key);
+        continue;
       }
-      for (final key in keysToDelete) {
-        await scheduleBox.delete(key);
+      final owner = raw['owner_user_id']?.toString().trim();
+      final state = raw['sync_state']?.toString();
+      final hasOwner = owner != null && owner.isNotEmpty;
+      final isPending = state == 'pending_upsert' || state == 'pending_delete';
+      final isPendingOtherUser = hasOwner &&
+          isPending &&
+          (effectiveUserId == null || owner != effectiveUserId);
+      if (!isPendingOtherUser) {
+        keysToDelete.add(entry.key);
       }
+    }
+    for (final key in keysToDelete) {
+      await scheduleBox.delete(key);
     }
 
     await _notificationHistoryBox.clear();

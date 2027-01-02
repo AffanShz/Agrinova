@@ -57,13 +57,13 @@ class _SlowRemote implements PlantingScheduleRemoteDataSource {
   }
 
   @override
-  Future<Map<String, dynamic>?> findLegacyMatch({
+  Future<List<Map<String, dynamic>>> findLegacyMatches({
     required String userId,
     required String plantName,
     required String plantingDate,
     required String? notes,
   }) async =>
-      null;
+      [];
 
   @override
   Future<Map<String, dynamic>> upsertModern(
@@ -483,6 +483,145 @@ void main() {
       expect((appBloc.state as AppReady).offlineModeEnabled, isTrue);
       expect(cacheService.getUserPrefOfflineMode(), isTrue);
       await closeHive(tester);
+    });
+
+    testWidgets(
+        'Fix 4: Logout after sync timeout when signOut fails aborts in-flight sync so no schedules or notifications are written back',
+        (tester) async {
+      final box = Hive.box('plantingSchedule');
+      final scheduledNotifications = <int>[];
+
+      await tester.runAsync(() async {
+        await cacheService.setOfflineMode(false);
+        await cacheService.setConnected(true);
+
+        await box.put(0, {
+          'nama_tanaman': 'Tomat In-Flight',
+          'tanggal_tanam':
+              DateTime(2027, 10, 20, 8, 0).toUtc().toIso8601String(),
+          'owner_user_id': 'user-A',
+          'sync_state': 'pending_upsert',
+          'is_synced': false,
+          'local_rev': 1,
+          'push_attempted': false,
+        });
+      });
+
+      final slowRemote = _SlowRemote();
+      final service = PlantingScheduleService(
+        box: box,
+        settingsBox: Hive.box('settingsCache'),
+        remoteDataSource: slowRemote,
+        // Even if signOut fails (offline), activeUserId still returns 'user-A'
+        userIdProvider: () => 'user-A',
+        isOfflineProvider: () => false,
+      );
+      final scheduler = NotificationScheduler.forTesting(
+        settingsProvider: () => const NotificationSettings(),
+        getPendingNotifications: () async => const [
+          PendingNotificationInfo(id: 100000),
+          PendingNotificationInfo(id: 100001),
+          PendingNotificationInfo(id: 100002),
+        ],
+        scheduleNotification: ({
+          required int id,
+          required String title,
+          required String body,
+          required DateTime scheduledDate,
+        }) async {
+          scheduledNotifications.add(id);
+        },
+        cancelNotification: (int id) async {
+          cancelledNotificationIds.add(id);
+        },
+      );
+      final repo = CalendarRepository(
+        scheduleService: service,
+        notificationScheduler: scheduler,
+      );
+      final appBloc = AppBloc(
+        cacheService: cacheService,
+        calendarRepository: repo,
+      );
+      addTearDown(appBloc.close);
+      appBloc.add(AppLoggedIn());
+      await tester.pump();
+
+      await tester.pumpWidget(buildTestApp(
+        calendarRepository: repo,
+        appBloc: appBloc,
+        logoutSyncTimeout: const Duration(milliseconds: 60),
+        signOutOverride: () async {
+          throw const SocketException('Offline signOut failed');
+        },
+      ));
+      await tester.pump();
+
+      // 1. Tap logout -> sync times out while still in flight
+      await tester.scrollUntilVisible(find.byIcon(Icons.logout), 200);
+      await tester.tap(find.byIcon(Icons.logout));
+      await tester.pump(const Duration(milliseconds: 120));
+      await flushAsync(tester, cycles: 5);
+      await tester.pumpAndSettle();
+
+      // 2. Confirm Tetap Keluar -> invalidates sync epoch & clears local data
+      await tester.tap(find.text('Tetap Keluar'));
+      await flushAsync(tester);
+
+      expect(box.isEmpty, isTrue);
+      expect(appBloc.state, isA<AppLogin>());
+      scheduledNotifications.clear();
+
+      // 3. Now release the slow in-flight sync response after logout cleanup!
+      slowRemote.blocker.complete();
+      await flushAsync(tester);
+
+      // In-flight sync MUST have aborted: nothing written back to Hive or scheduled as notifications
+      expect(box.isEmpty, isTrue);
+      expect(scheduledNotifications, isEmpty);
+      await closeHive(tester);
+    });
+
+    test(
+        'Minor Fix 2: CacheService.clearAllCache preserves other accounts pending schedules when activeUserId is null via lastScheduleUserId',
+        () async {
+      final scheduleBox = Hive.box('plantingSchedule');
+      final settingsBox = Hive.box('settingsCache');
+
+      await settingsBox.put('lastScheduleUserId', 'user-A');
+      await scheduleBox.put(0, {
+        'nama_tanaman': 'Pending A',
+        'tanggal_tanam': '2026-10-20T01:00:00.000Z',
+        'owner_user_id': 'user-A',
+        'sync_state': 'pending_upsert',
+        'is_synced': false,
+      });
+      await scheduleBox.put(1, {
+        'nama_tanaman': 'Pending B',
+        'tanggal_tanam': '2026-10-21T01:00:00.000Z',
+        'owner_user_id': 'user-B',
+        'sync_state': 'pending_upsert',
+        'is_synced': false,
+      });
+      await scheduleBox.put(2, {
+        'nama_tanaman': 'Synced B',
+        'tanggal_tanam': '2026-10-22T01:00:00.000Z',
+        'owner_user_id': 'user-B',
+        'sync_state': 'synced',
+        'is_synced': true,
+      });
+
+      // activeUserId is null (e.g. offline/revoked session)
+      await cacheService.clearAllCache(
+        preserveOtherUsersPendingSchedulesForUserId: null,
+      );
+
+      expect(scheduleBox.get(0), isNull); // user-A (lastScheduleUserId) cleared
+      expect(scheduleBox.get(1), isNotNull); // user-B pending preserved!
+      expect(scheduleBox.get(1)['owner_user_id'], 'user-B');
+      expect(scheduleBox.get(2), isNull); // synced entry cleared
+
+      await Hive.close();
     });
   });
 }

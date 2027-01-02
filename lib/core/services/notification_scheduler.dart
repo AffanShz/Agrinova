@@ -7,6 +7,21 @@ import 'package:agrinova/data/models/notification_settings.dart';
 import 'package:agrinova/utils/weather_utils.dart';
 import 'package:agrinova/core/services/app_logger.dart';
 
+/// Metadata ringkas dari pending notification untuk verifikasi kepemilikan fitur.
+class PendingNotificationInfo {
+  final int id;
+  final String? title;
+  final String? body;
+  final String? payload;
+
+  const PendingNotificationInfo({
+    required this.id,
+    this.title,
+    this.body,
+    this.payload,
+  });
+}
+
 /// Service untuk mengatur semua jadwal dan logic notifikasi cerdas
 class NotificationScheduler {
   static final NotificationScheduler _instance =
@@ -14,7 +29,7 @@ class NotificationScheduler {
   factory NotificationScheduler() => _instance;
   NotificationScheduler._internal()
       : _settingsProvider = null,
-        _getPendingIds = null,
+        _getPendingNotifications = null,
         _scheduleCallback = null,
         _cancelCallback = null,
         _nowProvider = null;
@@ -22,7 +37,8 @@ class NotificationScheduler {
   @visibleForTesting
   NotificationScheduler.forTesting({
     required NotificationSettings Function() settingsProvider,
-    required Future<List<int>> Function() getPendingIds,
+    Future<List<PendingNotificationInfo>> Function()? getPendingNotifications,
+    Future<List<int>> Function()? getPendingIds,
     required Future<void> Function({
       required int id,
       required String title,
@@ -32,7 +48,12 @@ class NotificationScheduler {
     required Future<void> Function(int id) cancelNotification,
     DateTime Function()? nowProvider,
   })  : _settingsProvider = settingsProvider,
-        _getPendingIds = getPendingIds,
+        _getPendingNotifications = getPendingNotifications ??
+            (getPendingIds != null
+                ? () async => (await getPendingIds())
+                    .map((id) => PendingNotificationInfo(id: id))
+                    .toList()
+                : null),
         _scheduleCallback = scheduleNotification,
         _cancelCallback = cancelNotification,
         _nowProvider = nowProvider;
@@ -41,7 +62,8 @@ class NotificationScheduler {
   final CacheService _cacheService = CacheService();
 
   final NotificationSettings Function()? _settingsProvider;
-  final Future<List<int>> Function()? _getPendingIds;
+  final Future<List<PendingNotificationInfo>> Function()?
+      _getPendingNotifications;
   final Future<void> Function({
     required int id,
     required String title,
@@ -52,6 +74,7 @@ class NotificationScheduler {
   final DateTime Function()? _nowProvider;
 
   // Notification IDs (90000+ for system alerts to avoid collision with calendar IDs 100000+)
+  static const int _homePlantInfoAlertId = 101;
   static const int _morningBriefingId = 90000;
   static const int _heavyRainAlertId = 90001;
   static const int _strongWindAlertId = 90002;
@@ -61,6 +84,7 @@ class NotificationScheduler {
 
   static const int calendarNotificationIdBase = 100000;
   static const Set<int> _protectedSystemIds = {
+    _homePlantInfoAlertId,
     _morningBriefingId,
     _heavyRainAlertId,
     _strongWindAlertId,
@@ -69,6 +93,50 @@ class NotificationScheduler {
     _pestWarningId,
     9999,
   };
+
+  static const Set<String> _nonCalendarPayloads = {
+    'rain_alert',
+    'thunderstorm_alert',
+    'wind_alert',
+    'watering_reminder',
+    'pest_warning',
+    'test',
+  };
+
+  /// Verifikasi apakah notifikasi pending dengan ID legacy benar-benar milik pengingat kalender.
+  @visibleForTesting
+  static bool isCalendarReminderNotification(PendingNotificationInfo info) {
+    if (_protectedSystemIds.contains(info.id)) return false;
+
+    final payload = info.payload?.trim().toLowerCase() ?? '';
+    if (payload.isNotEmpty) {
+      if (_nonCalendarPayloads.contains(payload)) return false;
+      if (payload.startsWith('calendar') ||
+          payload.startsWith('planting_schedule')) {
+        return true;
+      }
+    }
+
+    final title = info.title?.trim().toLowerCase() ?? '';
+    if (title.contains('pengingat besok') ||
+        title.contains('1 jam lagi') ||
+        title.contains('waktunya:') ||
+        title.contains('waktunya kegiatan') ||
+        title.contains('jadwal tanam')) {
+      return true;
+    }
+
+    final body = info.body?.trim().toLowerCase() ?? '';
+    if (body.contains('ada kegiatan:') ||
+        body.contains('sekarang saatnya kegiatan') ||
+        body.startsWith('besok:') ||
+        body.endsWith('dalam 1 jam') ||
+        body.startsWith('sekarang:')) {
+      return true;
+    }
+
+    return false;
+  }
 
   static int calendarNotificationId(int scheduleId, int slot) =>
       calendarNotificationIdBase + scheduleId * 10 + slot;
@@ -303,14 +371,23 @@ class NotificationScheduler {
     }
   }
 
-  Future<List<int>> _fetchPendingNotificationIds() async {
-    final getPending = _getPendingIds;
+  Future<List<PendingNotificationInfo>> _fetchPendingNotifications() async {
+    final getPending = _getPendingNotifications;
     if (getPending != null) {
       return getPending();
     }
     try {
       final pending = await _notificationService.getPendingNotifications();
-      return pending.map((e) => e.id).toList();
+      return pending
+          .map(
+            (e) => PendingNotificationInfo(
+              id: e.id,
+              title: e.title,
+              body: e.body,
+              payload: e.payload,
+            ),
+          )
+          .toList();
     } catch (_) {
       return const [];
     }
@@ -368,10 +445,13 @@ class NotificationScheduler {
     final idsToCancel = <int>{};
 
     // 1. Batalkan semua pending notification di rentang kalender (100000+)
-    final pendingIds = await _fetchPendingNotificationIds();
-    for (final pid in pendingIds) {
-      if (pid >= calendarNotificationIdBase) {
-        idsToCancel.add(pid);
+    final pendingNotifications = await _fetchPendingNotifications();
+    final pendingById = <int, PendingNotificationInfo>{};
+    for (final item in pendingNotifications) {
+      pendingById[item.id] = item;
+      if (item.id >= calendarNotificationIdBase &&
+          !_protectedSystemIds.contains(item.id)) {
+        idsToCancel.add(item.id);
       }
     }
 
@@ -388,9 +468,12 @@ class NotificationScheduler {
       for (int slot = 0; slot < 3; slot++) {
         idsToCancel.add(calendarNotificationId(scheduleId, slot));
         final legacyId = legacyCalendarNotificationId(scheduleId, slot);
-        if (legacyId >= 0 &&
+        final pendingLegacy = pendingById[legacyId];
+        if (pendingLegacy != null &&
+            legacyId >= 0 &&
             legacyId < _morningBriefingId &&
-            !_protectedSystemIds.contains(legacyId)) {
+            !_protectedSystemIds.contains(legacyId) &&
+            isCalendarReminderNotification(pendingLegacy)) {
           idsToCancel.add(legacyId);
         }
       }
@@ -503,14 +586,22 @@ class NotificationScheduler {
     );
   }
 
-  /// Cancel all calendar reminders for a schedule (current + legacy IDs)
+  /// Cancel all calendar reminders for a schedule (current + verified legacy IDs)
   Future<void> cancelCalendarReminders(int scheduleId) async {
+    final pendingNotifications = await _fetchPendingNotifications();
+    final pendingById = <int, PendingNotificationInfo>{
+      for (final item in pendingNotifications) item.id: item,
+    };
+
     for (int slot = 0; slot < 3; slot++) {
       await _cancelCalendarNotification(calendarNotificationId(scheduleId, slot));
       final legacyId = legacyCalendarNotificationId(scheduleId, slot);
-      if (legacyId >= 0 &&
+      final pendingLegacy = pendingById[legacyId];
+      if (pendingLegacy != null &&
+          legacyId >= 0 &&
           legacyId < _morningBriefingId &&
-          !_protectedSystemIds.contains(legacyId)) {
+          !_protectedSystemIds.contains(legacyId) &&
+          isCalendarReminderNotification(pendingLegacy)) {
         await _cancelCalendarNotification(legacyId);
       }
     }

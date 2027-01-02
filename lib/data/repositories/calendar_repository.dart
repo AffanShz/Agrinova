@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:agrinova/data/datasources/planting_schedule_service.dart';
 import 'package:agrinova/core/services/app_logger.dart';
 import 'package:agrinova/core/services/notification_scheduler.dart';
@@ -21,6 +23,29 @@ class CalendarRepository {
       return _scheduleService.onSchedulesChanged;
     } catch (_) {
       return const Stream<void>.empty();
+    }
+  }
+
+  /// Batalkan sinkronisasi aktif agar tidak menulis ulang data/notifikasi setelah logout.
+  void invalidateActiveSync() {
+    try {
+      _scheduleService.invalidateActiveSync();
+    } catch (_) {}
+  }
+
+  int? _readSyncEpoch() {
+    try {
+      return _scheduleService.syncEpoch;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool _isServiceOnline() {
+    try {
+      return _scheduleService.isOnline;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -53,6 +78,9 @@ class CalendarRepository {
       AppLogger()
           .debug('Agrinova', 'CalendarRepository: Added schedule with ID $id');
       await reconcileNotifications();
+      if (_isServiceOnline()) {
+        unawaited(syncPendingSchedules());
+      }
       return id;
     } catch (e) {
       AppLogger()
@@ -78,6 +106,9 @@ class CalendarRepository {
       AppLogger()
           .debug('Agrinova', 'CalendarRepository: Updated schedule $id');
       await reconcileNotifications(extraKnownIds: [id]);
+      if (_isServiceOnline()) {
+        unawaited(syncPendingSchedules());
+      }
     } catch (e) {
       AppLogger()
           .debug('Agrinova', 'CalendarRepository: Error updating schedule - $e');
@@ -92,6 +123,9 @@ class CalendarRepository {
       AppLogger()
           .debug('Agrinova', 'CalendarRepository: Deleted schedule $id');
       await reconcileNotifications(extraKnownIds: [id]);
+      if (_isServiceOnline()) {
+        unawaited(syncPendingSchedules());
+      }
     } catch (e) {
       AppLogger()
           .debug('Agrinova', 'CalendarRepository: Error deleting schedule - $e');
@@ -101,8 +135,12 @@ class CalendarRepository {
 
   /// Sinkronkan jadwal offline yang tertunda lalu rekonsiliasi pengingat
   Future<int> syncPendingSchedules() async {
+    final epochBefore = _readSyncEpoch();
     final synced = await _scheduleService.syncPendingSchedules();
-    await reconcileNotifications();
+    if (epochBefore != null && _readSyncEpoch() != epochBefore) {
+      return synced;
+    }
+    await reconcileNotifications(expectedSyncEpoch: epochBefore);
     return synced;
   }
 
@@ -117,6 +155,8 @@ class CalendarRepository {
 
   /// Hapus jadwal lokal milik akun aktif (saat logout manual) dan batalkan pengingat.
   Future<void> clearSchedulesForLogout({String? userId}) async {
+    invalidateActiveSync();
+
     List<int> knownIds = const [];
     try {
       knownIds = _scheduleService.getKnownScheduleIds(userId: userId);
@@ -141,13 +181,22 @@ class CalendarRepository {
   /// Rekonsiliasi pengingat kalender melalui jalur tunggal.
   Future<void> reconcileNotifications({
     Iterable<int> extraKnownIds = const [],
+    int? expectedSyncEpoch,
   }) async {
     try {
+      final epoch = expectedSyncEpoch ?? _readSyncEpoch();
       final activeSchedules = await _scheduleService.fetchSchedules();
+      if (epoch != null && _readSyncEpoch() != epoch) {
+        return;
+      }
       List<int> knownIds = const [];
       try {
         knownIds = _scheduleService.getKnownScheduleIds();
       } catch (_) {}
+
+      if (epoch != null && _readSyncEpoch() != epoch) {
+        return;
+      }
 
       await _notificationScheduler.reconcileCalendarReminders(
         activeSchedules,

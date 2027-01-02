@@ -15,11 +15,13 @@ class FakeRemoteDataSource implements PlantingScheduleRemoteDataSource {
 
   // Hooks & fault injection
   bool failNextUpsertAfterInsert = false;
+  bool failNextInsertLegacyAfterInsert = false;
   bool failNextFetchPageWithNetwork = false;
   String? legacySchemaErrorCode; // 'PGRST204', '42703', '42P10'
   Object? Function(Map<String, dynamic> payload)? onBeforeUpsert;
   Future<void> Function()? onUpsertDelay;
   Future<void> Function()? onUpdateDelay;
+  Future<void> Function()? onDeleteDelay;
   Future<void> Function()? onFetchPageDelay;
 
   int upsertCalls = 0;
@@ -68,21 +70,23 @@ class FakeRemoteDataSource implements PlantingScheduleRemoteDataSource {
   }
 
   @override
-  Future<Map<String, dynamic>?> findLegacyMatch({
+  Future<List<Map<String, dynamic>>> findLegacyMatches({
     required String userId,
     required String plantName,
     required String plantingDate,
     required String? notes,
   }) async {
+    final matches = <Map<String, dynamic>>[];
     for (final row in rows) {
       if (row['user_id'] == userId &&
           row['plant_name'] == plantName &&
           row['planting_date'] == plantingDate &&
           row['notes'] == notes) {
-        return Map<String, dynamic>.from(row);
+        matches.add(Map<String, dynamic>.from(row));
       }
     }
-    return null;
+    matches.sort((a, b) => (a['id'] as int).compareTo(b['id'] as int));
+    return matches;
   }
 
   @override
@@ -144,6 +148,10 @@ class FakeRemoteDataSource implements PlantingScheduleRemoteDataSource {
       'notes': payload['notes'],
     };
     rows.add(saved);
+    if (failNextInsertLegacyAfterInsert) {
+      failNextInsertLegacyAfterInsert = false;
+      throw const SocketException('Connection reset after legacy insert');
+    }
     return Map<String, dynamic>.from(saved);
   }
 
@@ -181,6 +189,9 @@ class FakeRemoteDataSource implements PlantingScheduleRemoteDataSource {
     required int cloudId,
   }) async {
     deleteByCloudIdCalls++;
+    if (onDeleteDelay != null) {
+      await onDeleteDelay!();
+    }
     rows.removeWhere((r) => r['id'] == cloudId && r['user_id'] == userId);
   }
 
@@ -839,7 +850,12 @@ void main() {
           catatan: 'Sore hari',
         );
 
-        // Pre-insert an identical legacy row on server to test duplicate avoidance
+        // Simulate retry after uncertain/lost response (push_attempted == true)
+        final rawRecord = Map<String, dynamic>.from(scheduleBox.get(id) as Map);
+        rawRecord['push_attempted'] = true;
+        await scheduleBox.put(id, rawRecord);
+
+        // Pre-insert an identical legacy row on server to test duplicate avoidance on retry
         remote.rows.add({
           'id': 700,
           'user_id': 'user-A',
@@ -904,5 +920,401 @@ void main() {
 
       await bloc.close();
     });
+
+    test(
+        'RefreshSchedules preserves selectedDate & focusedDate even during transient states',
+        () async {
+      final service = buildService(isOfflineProvider: () => true);
+      final repo = CalendarRepository(scheduleService: service);
+      final bloc = CalendarBloc(calendarRepository: repo);
+
+      bloc.add(LoadSchedules());
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      final pickedDate = DateTime(2026, 12, 25);
+      bloc.add(SelectDate(date: pickedDate));
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      // Add schedule emits CalendarScheduleAdded (transient) while onSchedulesChanged fires RefreshSchedules
+      bloc.add(AddSchedule(
+        namaTanaman: 'Tanam Akhir Tahun',
+        tanggalTanam: DateTime(2026, 12, 25, 8, 0),
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+
+      final loaded = bloc.state as CalendarLoaded;
+      expect(loaded.selectedDate, pickedDate);
+      expect(loaded.focusedDate, pickedDate);
+
+      // Explicit RefreshSchedules also preserves the picked date
+      bloc.add(RefreshSchedules());
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final refreshed = bloc.state as CalendarLoaded;
+      expect(refreshed.selectedDate, pickedDate);
+      expect(refreshed.focusedDate, pickedDate);
+
+      await bloc.close();
+    });
   });
+
+  group('PR #15 Follow-Up Regression Tests', () {
+    test(
+        'Fix 1: Two identical schedules on legacy schema remain two distinct server rows even when first insert response is lost and retried',
+        () async {
+      remote.legacySchemaErrorCode = 'PGRST204';
+      bool offline = true;
+      final service = buildService(
+        isOfflineProvider: () => offline,
+        localUtcOffsetOverride: const Duration(hours: 7),
+      );
+
+      // Schedule 1 (06:30) and Schedule 2 (16:00) on the same day with identical name & notes
+      final id1 = await service.addSchedule(
+        namaTanaman: 'Siram Padi',
+        tanggalTanam: service.fromLocalWallTime(2026, 10, 22, 6, 30),
+        catatan: 'Rutin',
+      );
+      final id2 = await service.addSchedule(
+        namaTanaman: 'Siram Padi',
+        tanggalTanam: service.fromLocalWallTime(2026, 10, 22, 16, 0),
+        catatan: 'Rutin',
+      );
+
+      // First sync: first legacy insert succeeds on server but response is lost (network error)
+      offline = false;
+      remote.failNextInsertLegacyAfterInsert = true;
+      await service.syncPendingSchedules();
+
+      // Server has 1 row (for id1), local id1 has push_attempted=true, cloud_id=null
+      expect(remote.rows.length, 1);
+      final firstCloudId = remote.rows.first['id'] as int;
+      expect(scheduleBox.get(id1)['push_attempted'], isTrue);
+      expect(scheduleBox.get(id1)['cloud_id'], isNull);
+      expect(scheduleBox.get(id2)['push_attempted'], isFalse);
+
+      // Second sync (retry):
+      // - id1 (push_attempted==true) adopts unbound firstCloudId without duplicating
+      // - id2 (push_attempted==false) inserts a NEW row instead of collapsing into firstCloudId
+      await service.syncPendingSchedules();
+
+      expect(remote.rows.length, 2);
+      final cloudId1 = scheduleBox.get(id1)['cloud_id'] as int;
+      final cloudId2 = scheduleBox.get(id2)['cloud_id'] as int;
+      expect(cloudId1, firstCloudId);
+      expect(cloudId2, isNot(cloudId1));
+
+      // Also verify retry of a third identical schedule skips already-bound cloudIds
+      final id3 = await service.addSchedule(
+        namaTanaman: 'Siram Padi',
+        tanggalTanam: service.fromLocalWallTime(2026, 10, 22, 18, 0),
+        catatan: 'Rutin',
+      );
+      remote.failNextInsertLegacyAfterInsert = true;
+      await service.syncPendingSchedules();
+      expect(remote.rows.length, 3);
+      await service.syncPendingSchedules();
+      expect(remote.rows.length, 3);
+      final cloudId3 = scheduleBox.get(id3)['cloud_id'] as int;
+      expect({cloudId1, cloudId2, cloudId3}.length, 3);
+
+      // Deleting id1 must NOT delete id2 or id3
+      await service.deleteSchedule(id1);
+      await service.syncPendingSchedules();
+      expect(remote.rows.length, 2);
+      expect(scheduleBox.get(id1), isNull);
+      expect(scheduleBox.get(id2), isNotNull);
+      expect(scheduleBox.get(id3), isNotNull);
+    });
+
+    test(
+        'Fix 2: User edit and delete happening mid-_applyServerPull are not overwritten and trigger rerun',
+        () async {
+      final spyBox = _HookedBox(scheduleBox);
+      final service = PlantingScheduleService(
+        box: spyBox,
+        settingsBox: settingsBox,
+        remoteDataSource: remote,
+        userIdProvider: () => 'user-A',
+        isOfflineProvider: () => false,
+      );
+
+      // Seed 3 synced entries locally:
+      // - key 1 (cloud_id 901): updated on server (triggers first _box.put in _applyServerPull)
+      // - key 2 (cloud_id 902): user edits mid-pull right when key 1 is written
+      // - key 3 (cloud_id 903): missing on server (scheduled for prune), user edits mid-pull
+      await scheduleBox.put(1, {
+        'nama_tanaman': 'Row 1 Old',
+        'tanggal_tanam': '2026-10-15T01:00:00.000Z',
+        'client_id': 'cid-901',
+        'owner_user_id': 'user-A',
+        'cloud_id': 901,
+        'sync_state': 'synced',
+        'is_synced': true,
+        'updated_at': '2026-10-01T00:00:00.000Z',
+        'deleted_at': null,
+        'local_rev': 1,
+        'push_attempted': true,
+      });
+      await scheduleBox.put(2, {
+        'nama_tanaman': 'Row 2 Old',
+        'tanggal_tanam': '2026-10-16T01:00:00.000Z',
+        'client_id': 'cid-902',
+        'owner_user_id': 'user-A',
+        'cloud_id': 902,
+        'sync_state': 'synced',
+        'is_synced': true,
+        'updated_at': '2026-10-01T00:00:00.000Z',
+        'deleted_at': null,
+        'local_rev': 1,
+        'push_attempted': true,
+      });
+      await scheduleBox.put(3, {
+        'nama_tanaman': 'Row 3 Old',
+        'tanggal_tanam': '2026-10-17T01:00:00.000Z',
+        'client_id': 'cid-903',
+        'owner_user_id': 'user-A',
+        'cloud_id': 903,
+        'sync_state': 'synced',
+        'is_synced': true,
+        'updated_at': '2026-10-01T00:00:00.000Z',
+        'deleted_at': null,
+        'local_rev': 1,
+        'push_attempted': true,
+      });
+
+      remote.rows.addAll([
+        {
+          'id': 901,
+          'user_id': 'user-A',
+          'plant_name': 'Row 1 From Server',
+          'planting_date': '2026-10-15',
+          'scheduled_at': '2026-10-15T01:00:00.000Z',
+          'client_id': 'cid-901',
+          'updated_at': '2026-10-02T00:00:00.000Z',
+        },
+        {
+          'id': 902,
+          'user_id': 'user-A',
+          'plant_name': 'Row 2 Stale Server',
+          'planting_date': '2026-10-16',
+          'scheduled_at': '2026-10-16T01:00:00.000Z',
+          'client_id': 'cid-902',
+          'updated_at': '2026-10-02T00:00:00.000Z',
+        },
+        // 903 is intentionally absent on server
+      ]);
+
+      bool midPullMutated = false;
+      spyBox.onAfterPut = (dynamic key) async {
+        if (key == 1 && !midPullMutated) {
+          midPullMutated = true;
+          // Mid-_applyServerPull: user edits key 2 and deletes key 3
+          await scheduleBox.put(2, {
+            ...Map<String, dynamic>.from(scheduleBox.get(2) as Map),
+            'nama_tanaman': 'Row 2 Edited Mid-Pull',
+            'sync_state': 'pending_upsert',
+            'is_synced': false,
+            'local_rev': 2,
+            'updated_at': '2026-10-05T00:00:00.000Z',
+          });
+          await scheduleBox.put(3, {
+            ...Map<String, dynamic>.from(scheduleBox.get(3) as Map),
+            'sync_state': 'pending_delete',
+            'is_synced': false,
+            'local_rev': 2,
+            'deleted_at': '2026-10-05T00:00:00.000Z',
+          });
+        }
+      };
+
+      await service.syncPendingSchedules();
+
+      // Rerun must have occurred (fetchPage called >= 2 times)
+      expect(remote.fetchPageCalls, greaterThanOrEqualTo(2));
+      // Key 2's mid-pull edit must NOT have been overwritten and must be pushed to server
+      expect(scheduleBox.get(2)['nama_tanaman'], 'Row 2 Edited Mid-Pull');
+      expect(
+        remote.rows.firstWhere((r) => r['id'] == 902)['plant_name'],
+        'Row 2 Edited Mid-Pull',
+      );
+      // Key 3's pending_delete was processed cleanly on rerun
+      expect(scheduleBox.get(3), isNull);
+    });
+
+    test(
+        'Fix 3: Deleting schedule #2 while schedule #1 is being pushed does NOT push or resurrect schedule #2 (and delete loop re-reads fresh state)',
+        () async {
+      bool offline = true;
+      final service = buildService(isOfflineProvider: () => offline);
+
+      final id1 = await service.addSchedule(
+        namaTanaman: 'Jadwal 1',
+        tanggalTanam: DateTime.utc(2026, 10, 20, 1, 0),
+      );
+      final id2 = await service.addSchedule(
+        namaTanaman: 'Jadwal 2',
+        tanggalTanam: DateTime.utc(2026, 10, 21, 1, 0),
+      );
+
+      // While schedule #1 is being pushed, user deletes schedule #2
+      bool deletedSecond = false;
+      remote.onUpsertDelay = () async {
+        if (!deletedSecond) {
+          deletedSecond = true;
+          await service.deleteSchedule(id2);
+        }
+      };
+
+      offline = false;
+      await service.syncPendingSchedules();
+
+      // Only schedule #1 should exist on server and in Hive; schedule #2 must NOT be pushed or resurrected
+      expect(remote.upsertCalls, 1);
+      expect(remote.rows.length, 1);
+      expect(remote.rows.first['plant_name'], 'Jadwal 1');
+      expect(scheduleBox.get(id1), isNotNull);
+      expect(scheduleBox.get(id2), isNull);
+
+      // Now test delete loop fresh re-read: seed two pending_delete entries,
+      // and while deleting #1, change #2 back to pending_upsert (no longer pending_delete)
+      await scheduleBox.put(50, {
+        'nama_tanaman': 'Del 1',
+        'tanggal_tanam': '2026-10-25T01:00:00.000Z',
+        'client_id': 'cid-del-1',
+        'owner_user_id': 'user-A',
+        'cloud_id': 950,
+        'sync_state': 'pending_delete',
+        'is_synced': false,
+        'updated_at': '2026-10-01T00:00:00.000Z',
+        'deleted_at': '2026-10-01T00:00:00.000Z',
+        'local_rev': 2,
+        'push_attempted': true,
+      });
+      await scheduleBox.put(51, {
+        'nama_tanaman': 'Del 2',
+        'tanggal_tanam': '2026-10-26T01:00:00.000Z',
+        'client_id': 'cid-del-2',
+        'owner_user_id': 'user-A',
+        'cloud_id': 951,
+        'sync_state': 'pending_delete',
+        'is_synced': false,
+        'updated_at': '2026-10-01T00:00:00.000Z',
+        'deleted_at': '2026-10-01T00:00:00.000Z',
+        'local_rev': 2,
+        'push_attempted': true,
+      });
+      remote.rows.addAll([
+        {
+          'id': 950,
+          'user_id': 'user-A',
+          'plant_name': 'Del 1',
+          'planting_date': '2026-10-25',
+          'scheduled_at': '2026-10-25T01:00:00.000Z',
+          'client_id': 'cid-del-1',
+          'updated_at': '2026-10-01T00:00:00.000Z',
+        },
+        {
+          'id': 951,
+          'user_id': 'user-A',
+          'plant_name': 'Del 2',
+          'planting_date': '2026-10-26',
+          'scheduled_at': '2026-10-26T01:00:00.000Z',
+          'client_id': 'cid-del-2',
+          'updated_at': '2026-10-01T00:00:00.000Z',
+        },
+      ]);
+
+      remote.onUpsertDelay = null;
+      bool restoredSecond = false;
+      remote.onDeleteDelay = () async {
+        if (!restoredSecond) {
+          restoredSecond = true;
+          await scheduleBox.put(51, {
+            ...Map<String, dynamic>.from(scheduleBox.get(51) as Map),
+            'sync_state': 'pending_upsert',
+            'deleted_at': null,
+            'local_rev': 3,
+          });
+        }
+      };
+
+      await service.syncPendingSchedules();
+
+      // Only 950 was deleted; 951 was NOT deleted because delete loop re-read fresh state
+      expect(remote.deleteByCloudIdCalls, 1);
+      expect(remote.rows.any((r) => r['id'] == 950), isFalse);
+      expect(remote.rows.any((r) => r['id'] == 951), isTrue);
+      expect(scheduleBox.get(50), isNull);
+      expect(scheduleBox.get(51), isNotNull);
+    });
+
+    test(
+        'Minor Fix 1: updateSchedule and deleteSchedule reject owned entries when activeUserId == null',
+        () async {
+      await scheduleBox.put(10, {
+        'nama_tanaman': 'Milik User A',
+        'tanggal_tanam': '2026-10-20T01:00:00.000Z',
+        'client_id': 'cid-owned-10',
+        'owner_user_id': 'user-A',
+        'cloud_id': null,
+        'sync_state': 'pending_upsert',
+        'is_synced': false,
+        'updated_at': '2026-10-01T00:00:00.000Z',
+        'deleted_at': null,
+        'local_rev': 1,
+        'push_attempted': false,
+      });
+
+      final loggedOutService = buildService(
+        userIdProvider: () => null,
+        isOfflineProvider: () => true,
+      );
+
+      await expectLater(
+        loggedOutService.updateSchedule(
+          id: 10,
+          namaTanaman: 'Coba Ubah',
+          tanggalTanam: DateTime.utc(2026, 10, 21, 1, 0),
+        ),
+        throwsStateError,
+      );
+      expect(scheduleBox.get(10)['nama_tanaman'], 'Milik User A');
+
+      await loggedOutService.deleteSchedule(10);
+      expect(scheduleBox.get(10), isNotNull);
+      expect(scheduleBox.get(10)['sync_state'], 'pending_upsert');
+    });
+  });
+}
+
+/// Thin Box wrapper to inject deterministic mid-pull mutations in tests.
+class _HookedBox implements Box {
+  final Box _inner;
+  Future<void> Function(dynamic key)? onAfterPut;
+
+  _HookedBox(this._inner);
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    await _inner.put(key, value);
+    if (onAfterPut != null) {
+      await onAfterPut!(key);
+    }
+  }
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      _inner.get(key, defaultValue: defaultValue);
+
+  @override
+  Future<int> add(dynamic value) => _inner.add(value);
+
+  @override
+  Future<void> delete(dynamic key) => _inner.delete(key);
+
+  @override
+  Map<dynamic, dynamic> toMap() => _inner.toMap();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

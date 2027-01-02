@@ -203,6 +203,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         }
       }
 
+      // Batalkan sync yang mungkin masih berjalan di latar belakang setelah timeout
+      calendarRepo?.invalidateActiveSync();
+
       if (widget.signOutOverride != null) {
         try {
           await widget.signOutOverride!();
